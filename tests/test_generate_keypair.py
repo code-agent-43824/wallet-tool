@@ -361,6 +361,116 @@ def test_generate_mnemonic_zero_length_still_clean(monkeypatch, capsys):
     assert len(finalize_calls) == 1
 
 
+def _override_mnemonic_lock(pkcs11_mock, captured, results):
+    """Подменяет ответ токена на блокировку извлечения мнемоники.
+
+    results — список кодов возврата, выдаваемых по порядку на каждый
+    вызов C_SetAttributeValue.
+    """
+    results = list(results)
+    lock_values = []
+
+    def set_attribute_value(session, obj, attrs_ptr, count):
+        arr_type = structs.CK_ATTRIBUTE * count
+        attrs = ctypes.cast(attrs_ptr, ctypes.POINTER(arr_type)).contents
+        for attr in attrs:
+            if attr.type == structs.CKA_VENDOR_BIP39_MNEMONIC_IS_EXTRACTABLE:
+                val = ctypes.cast(attr.pValue, ctypes.POINTER(ctypes.c_ubyte)).contents.value
+                lock_values.append(val)
+        return results.pop(0)
+
+    pkcs11_mock.C_SetAttributeValue = set_attribute_value
+    captured['mnemonic_locked_value'] = lock_values
+    return lock_values
+
+
+def _capture_mnemonic_buffer(pkcs11_mock, captured):
+    """Запоминает указатель и длину буфера мнемоники для проверки затирания."""
+
+    def get_attribute_value(session, obj, attrs_ptr, count):
+        arr_type = structs.CK_ATTRIBUTE * count
+        attrs = ctypes.cast(attrs_ptr, ctypes.POINTER(arr_type)).contents
+        for attr in attrs:
+            if attr.type == structs.CKA_VENDOR_BIP39_MNEMONIC:
+                if not attr.pValue:
+                    attr.ulValueLen = len(captured['sample_mnemonic'])
+                    captured['mnemonic_size_requests'].append(attr.ulValueLen)
+                else:
+                    captured['mnemonic_buf_ptr'] = attr.pValue
+                    captured['mnemonic_buf_len'] = attr.ulValueLen
+                    ctypes.memmove(attr.pValue, captured['sample_mnemonic'], attr.ulValueLen)
+                    captured['mnemonic_value_requests'] += 1
+        return 0
+
+    pkcs11_mock.C_GetAttributeValue = get_attribute_value
+
+
+def test_generate_mnemonic_lock_failure_returns_error(monkeypatch, capsys):
+    """Не удалось запретить извлечение мнемоники — EXIT_ERROR, а не успех."""
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    _override_mnemonic_lock(pkcs11_mock, captured, [0x00000006])  # CKR_FUNCTION_FAILED
+    _capture_mnemonic_buffer(pkcs11_mock, captured)
+
+    rc = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    captured_out = capsys.readouterr()
+    assert rc == commands.EXIT_ERROR
+    assert 'мнемоническ' in captured_out.err.lower()
+    # Фраза уже выведена — пользователь должен успеть её записать.
+    assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' in captured_out.out
+    assert captured['mnemonic_locked_value'] == [0]
+    # Ресурсы: сессия закрыта, буфер мнемоники затёрт.
+    assert captured['logout_called'] == 1
+    buf = bytes(ctypes.string_at(captured['mnemonic_buf_ptr'], captured['mnemonic_buf_len']))
+    assert buf == b'\x00' * captured['mnemonic_buf_len']
+
+
+def test_generate_mnemonic_lock_failure_then_success(monkeypatch, capsys):
+    """Сбой блокировки мнемоники и повторная генерация — независимые операции."""
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    # Первая операция — ошибка токена, вторая — успех.
+    _override_mnemonic_lock(pkcs11_mock, captured, [0x00000006, 0])
+
+    rc1 = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+    rc2 = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    capsys.readouterr()
+    assert rc1 == commands.EXIT_ERROR
+    assert rc2 == commands.EXIT_OK
+    assert captured['mnemonic_locked_value'] == [0, 0]
+    # Две полные сессии независимо от исхода каждой.
+    assert captured['logout_called'] == 2
+    assert len(captured['login_args']) == 2
+    assert captured['mnemonic_size_requests'] == [
+        len(captured['sample_mnemonic'])
+    ] * 2
+
+
 def test_generate_mnemonic_two_sequential_operations(monkeypatch, capsys):
     """Две генерации с мнемоникой подряд — без утечек состояния между вызовами."""
     captured = {}

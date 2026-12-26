@@ -1629,15 +1629,17 @@ def run_command_generate_key_pair(
                             ctypes.byref(lock_attr),
                             1,
                         )
-                        if rv_lock != CKR_OK:
-                            print(
-                                f'Ошибка установки атрибутов: 0x{rv_lock:08X}',
-                                file=sys.stderr,
-                            )
-
                         ctypes.memset(
                             mnemonic_attr.pValue, 0, mnemonic_attr.ulValueLen
                         )
+                        if rv_lock != CKR_OK:
+                            print(
+                                'Ключевая пара создана, но заблокировать '
+                                'извлечение мнемонической фразы не удалось: '
+                                f'0x{rv_lock:08X}',
+                                file=sys.stderr,
+                            )
+                            return EXIT_ERROR
 
     return EXIT_OK
 
