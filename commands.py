@@ -1562,9 +1562,19 @@ def run_command_generate_key_pair(
                     ctypes.byref(mnemonic_attr),
                     1,
                 )
+                unavailable_len = ctypes.c_ulong(-1).value
                 if rv_attr != CKR_OK:
                     print(
                         f'Ошибка получения атрибута: 0x{rv_attr:08X}',
+                        file=sys.stderr,
+                    )
+                elif mnemonic_attr.ulValueLen == unavailable_len:
+                    # CK_UNAVAILABLE_INFORMATION: токен пометил атрибут
+                    # мнемоники недоступным (например, sensitive). Буфер
+                    # запрашивать бессмысленно — иначе попробуем выделить
+                    # 2**64-1 байт и упадём с MemoryError.
+                    print(
+                        'Мнемоническая фраза недоступна на токене.',
                         file=sys.stderr,
                     )
                 elif mnemonic_attr.ulValueLen == 0:

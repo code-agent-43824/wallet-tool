@@ -281,3 +281,110 @@ def test_generate_gost_params(monkeypatch):
     assert captured['logout_called'] == 1
 
 
+def _override_mnemonic_size(pkcs11_mock, captured, size):
+    """Подменяет ответ токена на запрос размера мнемоники."""
+    finalize_calls = []
+    orig_finalize = pkcs11_mock.C_Finalize
+
+    def counting_finalize(arg):
+        finalize_calls.append(1)
+        return orig_finalize(arg)
+
+    pkcs11_mock.C_Finalize = counting_finalize
+
+    def get_attribute_value(session, obj, attrs_ptr, count):
+        arr_type = structs.CK_ATTRIBUTE * count
+        attrs = ctypes.cast(attrs_ptr, ctypes.POINTER(arr_type)).contents
+        for attr in attrs:
+            if attr.type == structs.CKA_VENDOR_BIP39_MNEMONIC and not attr.pValue:
+                attr.ulValueLen = size
+                captured['mnemonic_size_requests'].append(attr.ulValueLen)
+        return 0
+
+    pkcs11_mock.C_GetAttributeValue = get_attribute_value
+    return finalize_calls
+
+
+def test_generate_mnemonic_unavailable_length(monkeypatch, capsys):
+    """CK_UNAVAILABLE_INFORMATION не должен приводить к выделению 2**64-1 байт."""
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    unavailable = ctypes.c_ulong(-1).value
+    finalize_calls = _override_mnemonic_size(pkcs11_mock, captured, unavailable)
+
+    rc = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    captured_out = capsys.readouterr()
+    # Ключ сгенерирован — операция успешна, но мнемоника недоступна.
+    assert rc == commands.EXIT_OK
+    assert 'Мнемоническая фраза недоступна на токене.' in captured_out.err
+    assert captured['mnemonic_size_requests'] == [unavailable]
+    # Второй вызов C_GetAttributeValue (за значением) не выполнялся.
+    assert captured['mnemonic_value_requests'] == 0
+    assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' not in captured_out.out
+    # Ресурсы сессии освобождены: logout и finalize выполнены.
+    assert captured['logout_called'] == 1
+    assert len(finalize_calls) == 1
+    # Блокировка извлекаемости мнемоники не менялась (минимальный фикс).
+    assert captured['mnemonic_locked_value'] is None
+
+
+def test_generate_mnemonic_zero_length_still_clean(monkeypatch, capsys):
+    """Нулевая длина мнемоники — прежнее поведение без краха и с cleanup."""
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    finalize_calls = _override_mnemonic_size(pkcs11_mock, captured, 0)
+
+    rc = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    captured_out = capsys.readouterr()
+    assert rc == commands.EXIT_OK
+    assert 'Мнемоническая фраза не возвращена токеном.' in captured_out.err
+    assert captured['mnemonic_value_requests'] == 0
+    assert captured['logout_called'] == 1
+    assert len(finalize_calls) == 1
+
+
+def test_generate_mnemonic_two_sequential_operations(monkeypatch, capsys):
+    """Две генерации с мнемоникой подряд — без утечек состояния между вызовами."""
+    captured = {}
+    setup(monkeypatch, captured)
+
+    for _ in range(2):
+        rc = commands.generate_key_pair(
+            wallet_id=1,
+            pin='1111',
+            algorithm='secp256',
+            cka_id='12',
+            cka_label='secp',
+            get_mnemonic=True,
+        )
+        assert rc == commands.EXIT_OK
+
+    out = capsys.readouterr().out
+    # Каждая операция: запрос размера + запрос значения + блокировка.
+    assert captured['mnemonic_size_requests'] == [
+        len(captured['sample_mnemonic'])
+    ] * 2
+    assert captured['mnemonic_value_requests'] == 2
+    assert out.count('ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ') == 2
+    assert out.count(captured['sample_mnemonic'].decode('utf-8')) == 2
+    # Две полные сессии: по одному login/logout на каждую.
+    assert captured['logout_called'] == 2
+    assert len(captured['login_args']) == 2
