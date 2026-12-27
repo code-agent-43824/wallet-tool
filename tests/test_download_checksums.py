@@ -140,7 +140,77 @@ def test_shipped_checksum_file_covers_the_assets_ci_downloads():
     ):
         assert artifact in checksums, f"нет пина для {artifact}"
         assert len(checksums[artifact]) == 64
-    assert download.DEFAULT_VERSION == "2.22.0.0"
+
+
+def test_no_archive_urls_hardcoded_in_script():
+    """Ссылки на архив — конфигурация окружения, в коде их быть не должно."""
+    source = download.__file__
+    text = Path(source).read_text(encoding="utf-8")
+    for forbidden in ("http://", "https://", "mescheryakov"):
+        assert forbidden not in text, f"в download_wtpkcs11ecp.py найден '{forbidden}'"
+
+
+def test_main_fails_closed_without_urls(tmp_path, monkeypatch):
+    """Без --base-url/--archive-url и env-переменных скрипт не должен работать."""
+    checksum_file = tmp_path / "pinned.sha256"
+    checksum_file.write_text(
+        f"{DIGEST_OF_EMPTY}  Linux/x64/lib/libwtpkcs11ecp.so\n", encoding="utf-8"
+    )
+    monkeypatch.delenv("WTPKCS11_BASE_URL", raising=False)
+    monkeypatch.delenv("WTPKCS11_ARCHIVE_URL", raising=False)
+    monkeypatch.delenv("WTPKCS11_VERSION", raising=False)
+    monkeypatch.setattr(
+        sys, "argv",
+        [
+            "download_wtpkcs11ecp.py",
+            "--artifact", "Linux/x64/lib/libwtpkcs11ecp.so",
+            "--checksum-file", str(checksum_file),
+            "--cache-dir", str(tmp_path / "cache"),
+        ],
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        download.main()
+    assert "No archive base URL" in str(excinfo.value)
+
+
+def test_main_uses_env_urls(tmp_path, monkeypatch):
+    """URL можно передать только через env — CLI-флаги не обязательны."""
+    payload = b"env-payload"
+    digest = hashlib.sha256(payload).hexdigest()
+    checksum_file = tmp_path / "pinned.sha256"
+    checksum_file.write_text(f"{digest}  Linux/x64/lib/libwtpkcs11ecp.so\n", encoding="utf-8")
+    zip_path = tmp_path / "archive.zip"
+    _build_version_zip(zip_path, "2.22.0.0", {"Linux/x64/lib/libwtpkcs11ecp.so": payload})
+    monkeypatch.setenv("WTPKCS11_BASE_URL", "https://cfg.test/files")
+    monkeypatch.setenv("WTPKCS11_ARCHIVE_URL", "https://cfg.test/archive/")
+    monkeypatch.setenv("WTPKCS11_VERSION", "2.22.0.0")
+
+    def fake_download_file(url, destination):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(download, "download_file", fake_download_file)
+    monkeypatch.setattr(
+        download, "fetch_text",
+        lambda url: '<a href="./README.txt">README.txt</a>' if url.rstrip("/").endswith("archive") else "Скачать: https://nc.test/index.php/s/XYZ/download\n",
+    )
+    monkeypatch.setattr(
+        download, "download_version_zip",
+        lambda url, destination: shutil.copy2(zip_path, destination),
+    )
+
+    target = tmp_path / "libwtpkcs11ecp.so"
+    monkeypatch.setattr(
+        sys, "argv",
+        [
+            "download_wtpkcs11ecp.py",
+            "--artifact", "Linux/x64/lib/libwtpkcs11ecp.so",
+            "--checksum-file", str(checksum_file),
+            "--cache-dir", str(tmp_path / "cache"),
+            "--target", str(target),
+        ],
+    )
+    download.main()
+    assert target.read_bytes() == payload
 
 
 def _build_version_zip(path, version, members):
@@ -244,7 +314,7 @@ def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
 
     def fake_fetch_text(url):
         calls.append(("text", url))
-        if url.rstrip("/").endswith("wtpkcs11ecp"):
+        if url.rstrip("/").endswith("archive"):
             return INDEX_HTML
         return "Скачать: https://nc.example.test/index.php/s/ABC123\n"
 
@@ -252,6 +322,8 @@ def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
         calls.append(("zip", url))
         shutil.copy2(zip_path, destination)
 
+    monkeypatch.setenv("WTPKCS11_BASE_URL", "https://cfg.test/files")
+    monkeypatch.setenv("WTPKCS11_ARCHIVE_URL", "https://cfg.test/archive/")
     monkeypatch.setattr(download, "download_file", fake_download_file)
     monkeypatch.setattr(download, "fetch_text", fake_fetch_text)
     monkeypatch.setattr(download, "download_version_zip", fake_download_version_zip)
@@ -284,6 +356,8 @@ def test_main_reraises_non_404_http_errors(tmp_path, monkeypatch):
     def fake_download_file(url, destination):
         raise urllib.error.HTTPError(url, 500, "Server Error", {}, io.BytesIO(b""))
 
+    monkeypatch.setenv("WTPKCS11_BASE_URL", "https://cfg.test/files")
+    monkeypatch.setenv("WTPKCS11_ARCHIVE_URL", "https://cfg.test/archive/")
     monkeypatch.setattr(download, "download_file", fake_download_file)
 
     target = tmp_path / "libwtpkcs11ecp.so"

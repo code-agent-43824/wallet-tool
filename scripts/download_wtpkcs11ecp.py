@@ -14,20 +14,17 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-DEFAULT_BASE_URL = "https://mescheryakov.pro/downloads/wallet-tool/wtpkcs11ecp"
-DEFAULT_VERSION = "2.22.0.0"
+# The archive locations are deployment configuration, not code: they are
+# supplied per environment (CI repo variables or the caller's CLI flags /
+# env). Nothing is hard-coded here, so the archive can move freely without
+# touching the repository. The downloaded artifacts are always verified by
+# the per-artifact SHA-256 pins, so the trust model does not depend on the
+# URLs either.
+REQUIRED_ENV_BASE_URL = "WTPKCS11_BASE_URL"
+REQUIRED_ENV_ARCHIVE_URL = "WTPKCS11_ARCHIVE_URL"
 DEFAULT_CACHE_DIR = Path(".cache") / "wtpkcs11ecp"
 DEFAULT_CHECKSUM_FILE = Path(__file__).resolve().with_name("wtpkcs11ecp.sha256")
 HEX_DIGITS = set("0123456789abcdef")
-
-# Fallback: a single zip archive of the whole version directory. Individual
-# per-file URLs may be temporarily unavailable (archive host republishes
-# version folders), while the zip stays reachable. The zip location is not
-# hard-coded: the archive index (DEFAULT_ARCHIVE_URL) contains a README.txt
-# with the current "Скачать: <url>" link, which is resolved at download time.
-# The zip itself is verified by the same per-artifact SHA-256 pins, so the
-# trust model does not change.
-DEFAULT_ARCHIVE_URL = "https://mescheryakov.pro/downloads/wtpkcs11ecp/"
 ARCHIVE_README_NAME = "README.txt"
 ARCHIVE_LINK_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
 ARCHIVE_LINK_LABELS = ("скачать", "download", "zip", "архив")
@@ -171,7 +168,7 @@ def resolve_zip_url(index_url: str) -> str:
     if not candidates:
         raise SystemExit(
             f"{readme_url} does not contain a download URL "
-            "(expected a line like 'Скачать: https://...')."
+            "(expected a line with a download link)."
         )
     zip_url = candidates[0]
     # Nextcloud-style share links point at the preview page; the file itself
@@ -215,13 +212,19 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Download wtpkcs11ecp from the static archive")
     parser.add_argument(
         "--base-url",
-        default=DEFAULT_BASE_URL,
-        help=f"Archive base URL (default: {DEFAULT_BASE_URL}).",
+        help=(
+            "Archive base URL for per-file downloads. Required unless set "
+            f"via ${REQUIRED_ENV_BASE_URL} (supplied per environment; not "
+            "hard-coded in the repository)."
+        ),
     )
     parser.add_argument(
         "--version",
-        default=DEFAULT_VERSION,
-        help=f"Library version directory (default: {DEFAULT_VERSION}).",
+        help=(
+            "Library version directory. Required unless set via "
+            "$WTPKCS11_VERSION (kept out of the code: the version follows "
+            "the pinned checksum file, which the environment configures)."
+        ),
     )
     parser.add_argument(
         "--artifact",
@@ -244,11 +247,10 @@ def main() -> None:
     )
     parser.add_argument(
         "--archive-url",
-        default=DEFAULT_ARCHIVE_URL,
         help=(
             "Fallback: URL of the archive index directory that contains a "
-            "README.txt pointing at the current whole-version zip "
-            f"(default: {DEFAULT_ARCHIVE_URL})."
+            "README.txt pointing at the current whole-version zip. Required "
+            f"unless set via ${REQUIRED_ENV_ARCHIVE_URL}."
         ),
     )
     parser.add_argument(
@@ -265,7 +267,28 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    version = normalise_relative_path(args.version, "--version")
+    base_url = args.base_url or os.environ.get(REQUIRED_ENV_BASE_URL)
+    if not base_url:
+        raise SystemExit(
+            "No archive base URL: pass --base-url or set "
+            f"${REQUIRED_ENV_BASE_URL}. The URL is deployment configuration "
+            "and is intentionally not hard-coded in the repository."
+        )
+    version_value = args.version or os.environ.get("WTPKCS11_VERSION")
+    if not version_value:
+        raise SystemExit(
+            "No library version: pass --version or set $WTPKCS11_VERSION. "
+            "It must match the pinned checksum file."
+        )
+    archive_url = args.archive_url or os.environ.get(REQUIRED_ENV_ARCHIVE_URL)
+    if not archive_url:
+        raise SystemExit(
+            "No archive index URL: pass --archive-url or set "
+            f"${REQUIRED_ENV_ARCHIVE_URL}. The URL is deployment configuration "
+            "and is intentionally not hard-coded in the repository."
+        )
+
+    version = normalise_relative_path(version_value, "--version")
     artifact = normalise_relative_path(args.artifact, "--artifact")
     target = args.target or Path(PurePosixPath(artifact).name)
     target = target if target.is_absolute() else Path.cwd() / target
@@ -281,7 +304,7 @@ def main() -> None:
             print(f"Using cached artifact {cache_path}")
             shutil.copy2(cache_path, downloaded)
         else:
-            url = build_url(args.base_url, version, artifact)
+            url = build_url(base_url, version, artifact)
             print(f"Downloading '{artifact}' from {url}...")
             try:
                 download_file(url, downloaded)
@@ -291,7 +314,7 @@ def main() -> None:
                 # Per-file URL missing: fall back to the whole-version zip.
                 # Its location is resolved from the archive index each time.
                 zip_member = f"{ARCHIVE_ZIP_TOP.format(version=version)}/{artifact}"
-                zip_url = resolve_zip_url(args.archive_url)
+                zip_url = resolve_zip_url(archive_url)
                 print(
                     f"HTTP 404 for the per-file URL; falling back to the "
                     f"version archive {zip_url} (member '{zip_member}')..."

@@ -14,10 +14,12 @@ pins 3.12, CI uses `3.x`). No server, no production deploy.
 ## Settled decisions
 
 - **The vendor library `wtpkcs11ecp` is never committed.** It is fetched by
-  `scripts/download_wtpkcs11ecp.py` from the versioned static archive at
-  `mescheryakov.pro` and is covered by `.gitignore` (`*.so`, `*.dll`, `*.dylib`). Each
-  artifact is pinned by SHA-256 in the repository. Reason: vendor binaries stay out of git,
-  while immutable versioned URLs and local pins make the build reproducible.
+  `scripts/download_wtpkcs11ecp.py` from the versioned static archive and is covered
+  by `.gitignore` (`*.so`, `*.dll`, `*.dylib`). Each artifact is pinned by SHA-256 in
+  the repository. The archive URLs are deployment configuration (repo variables /
+  env), never stored in the code. Reason: vendor binaries and infrastructure stay
+  out of git, while SHA-256 pins make the build reproducible regardless of where
+  the archive lives.
 - **Console output, error messages and CLI help are in Russian; identifiers are in English.**
   Reason: the tool is used by Russian-speaking operators. Tests assert on the exact
   Russian strings, so a wording change is a change in two places.
@@ -44,11 +46,10 @@ artifacts. Publishing a release is **the owner's action** — an agent never cut
 A push to the trunk builds executables for Linux, macOS and Windows; nothing is published
 from it. Artifacts reach users only when the owner publishes a GitHub Release.
 
-The vendor archive is separate static infrastructure under
-`/home/openclaw/sites/mescheryakov.pro/public/downloads/wallet-tool/wtpkcs11ecp`. Only
-Watson changes it. Version directories are immutable: publish a new directory, verify
-every required file over HTTPS, then update the pinned version and SHA-256 in the repository.
-Never replace a file at an existing versioned URL.
+The vendor archive is separate static infrastructure maintained by the archive owner
+(Watson). Version directories are immutable: publish a new directory, verify every
+required file over HTTPS, then update the pinned version (repo variable) and SHA-256
+in the repository. Never replace a file at an existing versioned URL.
 
 ## What the owner reviews
 

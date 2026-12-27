@@ -15,8 +15,10 @@ jobs:
     runs-on: windows-latest
     env:
       EXPECTED_DESCRIPTION: "Rutoken Wallet PKCS #11 library"
-      PKCS11_VERSION: "2.22.0.0" # versioned static directory and cache key
+      PKCS11_VERSION: ${{ vars.WTPKCS11_VERSION }} # versioned dir + cache key (repo variable)
       ARTIFACT_NAME: ${{ inputs.artifact-name || 'windows-package' }}
+      WTPKCS11_BASE_URL: ${{ vars.WTPKCS11_BASE_URL }} # deployment config, not in repo
+      WTPKCS11_ARCHIVE_URL: ${{ vars.WTPKCS11_ARCHIVE_URL }} # deployment config, not in repo
 
     steps:
       # 1. Забираем ваш код
