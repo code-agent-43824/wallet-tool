@@ -15,7 +15,7 @@ jobs:
     runs-on: windows-latest
     env:
       EXPECTED_DESCRIPTION: "Rutoken Wallet PKCS #11 library"
-      PKCS11_VERSION: "2.18.2.0" # versioned static directory and cache key
+      PKCS11_VERSION: "2.22.0.0" # versioned static directory and cache key
       ARTIFACT_NAME: ${{ inputs.artifact-name || 'windows-package' }}
 
     steps:
@@ -49,7 +49,7 @@ jobs:
         run: |
           python scripts/download_wtpkcs11ecp.py `
             --version $env:PKCS11_VERSION `
-            --artifact windows-x64/wtpkcs11ecp.dll
+            --artifact Windows/x64/wtpkcs11ecp.dll
 
       # 3. Собираем один exe-файл
       - name: Build exe

@@ -1,23 +1,25 @@
-# SHA-256 библиотек wtpkcs11ecp 2.18.2.0 из статического архива mescheryakov.pro.
+# SHA-256 библиотек wtpkcs11ecp 2.22.0.0 (тег v2.22.0.0, сборка wt-production
+# от 16.10.2026, commit ed80aa25). Источник — версионированный зип-архив
+# (фолбэк-URL в download_wtpkcs11ecp.py) и, по мере публикации, пофайловые URL
+# статического архива mescheryakov.pro.
 # Формат совпадает с выводом sha256sum: <контрольная сумма>  <путь внутри версии>.
 #
 # Как обновить при подъёме версии библиотеки:
-#   1. создать новую версионированную папку на сервере, не заменяя старую;
-#   2. проверить скачивание каждого файла по HTTPS и закрепить его SHA-256 ниже;
-#   3. поднять DEFAULT_VERSION в загрузчике и PKCS11_VERSION во всех build-*.yml.
+#   1. получить свежий версионированный зип (каталог v<версия>/ внутри),
+#      не заменяя старые URL;
+#   2. закрепить SHA-256 каждого бинарника ниже;
+#   3. поднять DEFAULT_VERSION в загрузчике и PKCS11_VERSION во всех build-*.yml
+#      (пути артефактов соответствуют раскладке внутри зипа).
 # Замена файла по существующему URL без правки пина остановит сборку, и так и задумано.
 
-a3db881470bd8f394fcfad03ffa7669d16f4ac817e479a32c5dc513f1665b744  android-arm64/libwtpkcs11ecp.so
-4218c363c570754bb3b21c04b0a54488822edece0c06e73ff3d8b347cb4250ae  android-armv7a/libwtpkcs11ecp.so
-d363e0ab16485b930da19b8af9ebb0a803786f89f33d5818626d148ef46e1b9c  android-x64/libwtpkcs11ecp.so
-e39f16e0e9801a6cfb5b2ff2ea18be9994114f3c2e6e52e202d177573d424232  android-x86/libwtpkcs11ecp.so
-2013e9be3e8e0279b8124e1bfdb4b947c212f2aec3d9fdd18ccdfeea85760470  ios-simulator/wtpkcs11ecp.framework/wtpkcs11ecp
-791b6aa8fac5ac8aacd2a5e8161a698627ec139b218381bd32910ae36e42e770  ios/wtpkcs11ecp.framework/wtpkcs11ecp
-994ab37dabe56350bd8817850d403ee648cbe9fb9a0a57a3165cb22e39fe58a0  linux-arm64/libwtpkcs11ecp.so
-c72019a8b26b66024248d695cefbdae2e87ef2d2f5d4ded49df961eaba1abbda  linux-armv7hf/libwtpkcs11ecp.so
-62d0b93fec4a8596082fd2950b8e14f0b505d2158459389fa121e24ce93a580f  linux-x64/libwtpkcs11ecp.so
-283ed8a71af9b2872317b01bf198bf1f92761ffd38eef42e0c69986ee7123efb  linux-x86/libwtpkcs11ecp.so
-da4e525668d91f8eca670e5ddfd836fa348fbd99d60b9c34a38043673b0d7f57  macos-uni/wtpkcs11ecp.framework/Versions/2.18.2.0/wtpkcs11ecp
-019f6898cce812d8336734a24e824ae4acc2e1633c8938217b29c26c82632969  windows-x64/wtpkcs11ecp.dll
-0179c52b384e2fc3fa6e3a161dfcfc3154598ff006a18166006dab519ee83b2f  windows-x86/wtpkcs11ecp.dll
-bddf5c49f9468d4168005e33a7c899c5856d9fec9a0fee9c3313a8fbdc86858d  wtpkcs11ecp-release.zip
+d0a6666a1049d1b171ef2b7476b7651b3255ccb031b9b48de5fb87739a3a2e54  Android/arm64/libwtpkcs11ecp.so
+0d1936c4b36318a109149bae90183bb92fb1706f8994a35c46f652faf78e9d0e  Android/armv7a/libwtpkcs11ecp.so
+a7961b285a1278763e513faa2c94262619fa1796d802876a418264cd30c9cf69  FreeBSD/x32/libwtpkcs11ecp.so
+6070161e3639101ed046975b3843ae4af48418e6fed51e9f9c5efcc6544453b8  FreeBSD/x64/libwtpkcs11ecp.so
+3411524f4c4c619596873565399fc608e5189732d04f93569d62a33acfa678a9  iOS/arm64/framework/wtpkcs11ecp.framework/wtpkcs11ecp
+783c18bcb7720fdc4aa35461ffa0284a49a6bf03937e927d8ab80afdeb758f56  iOS/x86_64+arm64-simulator/framework/wtpkcs11ecp.framework/wtpkcs11ecp
+45af2fa39323444228c0661ee69057e3436562ecc287788c2f433329d83c1739  Linux/x32/lib/libwtpkcs11ecp.so
+bb510c47d64fd97a9c8c995214dc6f187f0b6b1d0cdc63dbf728bf15be382095  Linux/x64/lib/libwtpkcs11ecp.so
+08e67f82b80611c591f0d3b87f2353365e90657dd80c4bb5fa2e7a85bc1474b0  Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.22.0.0/wtpkcs11ecp
+5e9621f80fae755e594ce9e18e5710606970345b31c11e457cc207c5544fd2d7  Windows/x32/wtpkcs11ecp.dll
+466ec355d27579c6a8ff6af9f965eb255e0717054aeffb99b7cf7ce20450c546  Windows/x64/wtpkcs11ecp.dll

@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       EXPECTED_DESCRIPTION: "Rutoken Wallet PKCS #11 library"
-      PKCS11_VERSION: "2.18.2.0" # versioned static directory and cache key
+      PKCS11_VERSION: "2.22.0.0" # versioned static directory and cache key
       ARTIFACT_NAME: ${{ inputs.artifact-name || 'linux-package' }}
 
     steps:
@@ -49,7 +49,7 @@ jobs:
         run: |
           python scripts/download_wtpkcs11ecp.py \
             --version "$PKCS11_VERSION" \
-            --artifact linux-x64/libwtpkcs11ecp.so
+            --artifact Linux/x64/lib/libwtpkcs11ecp.so
 
       - name: Build executable
         run: pyinstaller --onefile main.py

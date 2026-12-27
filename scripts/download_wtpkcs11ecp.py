@@ -9,14 +9,24 @@ import shutil
 import tempfile
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
 DEFAULT_BASE_URL = "https://mescheryakov.pro/downloads/wallet-tool/wtpkcs11ecp"
-DEFAULT_VERSION = "2.18.2.0"
+DEFAULT_VERSION = "2.22.0.0"
 DEFAULT_CACHE_DIR = Path(".cache") / "wtpkcs11ecp"
 DEFAULT_CHECKSUM_FILE = Path(__file__).resolve().with_name("wtpkcs11ecp.sha256")
 HEX_DIGITS = set("0123456789abcdef")
+
+# Fallback: a single zip archive of the whole version directory. Individual
+# per-file URLs may be temporarily unavailable (archive host republishes
+# version folders), while the zip stays reachable. The zip is verified by the
+# same per-artifact SHA-256 pins, so the trust model does not change.
+DEFAULT_ARCHIVE_URL = (
+    "https://nc.mescheryakov.pro/index.php/s/fCWRYZAwfKZxTJj/download"
+)
+ARCHIVE_ZIP_TOP = "v{version}"
 
 
 def sha256_of(path: Path) -> str:
@@ -101,6 +111,29 @@ def download_file(url: str, destination: Path) -> None:
         shutil.copyfileobj(response, handle)
 
 
+def download_version_zip(url: str, destination: Path) -> None:
+    """Download the whole-version zip archive (fallback source)."""
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "wallet-tool-build-scripts"},
+    )
+    with urllib.request.urlopen(request) as response, destination.open("wb") as handle:  # type: ignore[arg-type]
+        shutil.copyfileobj(response, handle)
+
+
+def extract_from_zip(zip_path: Path, zip_member: str, destination: Path) -> None:
+    """Extract one file from the downloaded zip into destination."""
+    with zipfile.ZipFile(zip_path) as archive:
+        names = {info.filename for info in archive.infolist() if not info.is_dir()}
+        if zip_member not in names:
+            raise SystemExit(
+                f"Zip archive {zip_path} does not contain '{zip_member}'. "
+                "The archive layout changed: update ARCHIVE_ZIP_TOP/artifact paths."
+            )
+        with archive.open(zip_member) as source, destination.open("wb") as target:
+            shutil.copyfileobj(source, target)
+
+
 def resolve_cache_dir(cache_dir: Optional[Path]) -> Path:
     if cache_dir:
         base = cache_dir
@@ -150,6 +183,14 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--archive-url",
+        default=DEFAULT_ARCHIVE_URL,
+        help=(
+            "Fallback: URL of a single zip with the whole version directory "
+            f"(default: {DEFAULT_ARCHIVE_URL})."
+        ),
+    )
+    parser.add_argument(
         "--sha256",
         help="Expected SHA-256. Overrides the checksum file for a one-off download.",
     )
@@ -181,7 +222,20 @@ def main() -> None:
         else:
             url = build_url(args.base_url, version, artifact)
             print(f"Downloading '{artifact}' from {url}...")
-            download_file(url, downloaded)
+            try:
+                download_file(url, downloaded)
+            except urllib.error.HTTPError as error:
+                if error.code != 404:
+                    raise
+                # Per-file URL missing: fall back to the whole-version zip.
+                zip_member = f"{ARCHIVE_ZIP_TOP.format(version=version)}/{artifact}"
+                print(
+                    f"HTTP 404 for the per-file URL; falling back to the "
+                    f"version archive {args.archive_url} (member '{zip_member}')..."
+                )
+                zip_path = Path(tmpdir) / "version.zip"
+                download_version_zip(args.archive_url, zip_path)
+                extract_from_zip(zip_path, zip_member, downloaded)
 
         verify_digest(downloaded, artifact, expected)
         print(f"SHA-256 verified: {expected}")

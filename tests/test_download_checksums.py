@@ -1,7 +1,11 @@
 import hashlib
 import importlib.util
+import io
 import os
+import shutil
 import sys
+import urllib.error
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -130,9 +134,121 @@ def test_shipped_checksum_file_covers_the_assets_ci_downloads():
 
     checksums = download.load_checksums(download.DEFAULT_CHECKSUM_FILE)
     for artifact in (
-        "linux-x64/libwtpkcs11ecp.so",
-        "macos-uni/wtpkcs11ecp.framework/Versions/2.18.2.0/wtpkcs11ecp",
-        "windows-x64/wtpkcs11ecp.dll",
+        "Linux/x64/lib/libwtpkcs11ecp.so",
+        "Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.22.0.0/wtpkcs11ecp",
+        "Windows/x64/wtpkcs11ecp.dll",
     ):
         assert artifact in checksums, f"нет пина для {artifact}"
         assert len(checksums[artifact]) == 64
+    assert download.DEFAULT_VERSION == "2.22.0.0"
+
+
+def _build_version_zip(path, version, members):
+    """Create a version zip with layout v<version>/<member> like the real archive."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for member, payload in members.items():
+            archive.writestr(f"v{version}/{member}", payload)
+
+
+def test_extract_from_zip_pulls_requested_member(tmp_path):
+    digest = hashlib.sha256(b"payload").hexdigest()
+    zip_path = tmp_path / "version.zip"
+    _build_version_zip(zip_path, "2.22.0.0", {"Linux/x64/lib/libwtpkcs11ecp.so": b"payload"})
+    target = tmp_path / "out.so"
+
+    download.extract_from_zip(zip_path, "v2.22.0.0/Linux/x64/lib/libwtpkcs11ecp.so", target)
+
+    assert target.read_bytes() == b"payload"
+    assert download.sha256_of(target) == digest
+
+
+def test_extract_from_zip_fails_closed_on_missing_member(tmp_path):
+    zip_path = tmp_path / "version.zip"
+    _build_version_zip(zip_path, "2.22.0.0", {"Linux/x64/lib/libwtpkcs11ecp.so": b"payload"})
+
+    with pytest.raises(SystemExit) as excinfo:
+        download.extract_from_zip(
+            zip_path, "v2.22.0.0/Windows/x64/wtpkcs11ecp.dll", tmp_path / "out.dll"
+        )
+    assert "does not contain" in str(excinfo.value)
+
+
+def test_extract_from_zip_ignores_directory_entries(tmp_path):
+    zip_path = tmp_path / "version.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.writestr("v2.22.0.0/", "")
+        archive.writestr("v2.22.0.0/Linux/x64/lib/", "")
+        archive.writestr("v2.22.0.0/Linux/x64/lib/libwtpkcs11ecp.so", b"payload")
+
+    download.extract_from_zip(
+        zip_path, "v2.22.0.0/Linux/x64/lib/libwtpkcs11ecp.so", tmp_path / "out.so"
+    )
+    assert (tmp_path / "out.so").read_bytes() == b"payload"
+
+
+def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
+    """404 пофайлового URL → скачивается зип, member извлекается, пин проверяется."""
+    payload = b"zip-payload"
+    digest = hashlib.sha256(payload).hexdigest()
+    checksum_file = tmp_path / "pinned.sha256"
+    checksum_file.write_text(f"{digest}  Linux/x64/lib/libwtpkcs11ecp.so\n", encoding="utf-8")
+    zip_path = tmp_path / "archive.zip"
+    _build_version_zip(zip_path, "2.22.0.0", {"Linux/x64/lib/libwtpkcs11ecp.so": payload})
+
+    calls = []
+
+    def fake_download_file(url, destination):
+        calls.append(("file", url))
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
+
+    def fake_download_version_zip(url, destination):
+        calls.append(("zip", url))
+        shutil.copy2(zip_path, destination)
+
+    monkeypatch.setattr(download, "download_file", fake_download_file)
+    monkeypatch.setattr(download, "download_version_zip", fake_download_version_zip)
+
+    target = tmp_path / "libwtpkcs11ecp.so"
+    monkeypatch.setattr(
+        sys, "argv",
+        [
+            "download_wtpkcs11ecp.py",
+            "--version", "2.22.0.0",
+            "--artifact", "Linux/x64/lib/libwtpkcs11ecp.so",
+            "--checksum-file", str(checksum_file),
+            "--cache-dir", str(tmp_path / "cache"),
+            "--target", str(target),
+        ],
+    )
+    download.main()
+
+    assert [kind for kind, _ in calls] == ["file", "zip"]
+    assert target.read_bytes() == payload
+
+
+def test_main_reraises_non_404_http_errors(tmp_path, monkeypatch):
+    checksum_file = tmp_path / "pinned.sha256"
+    checksum_file.write_text(
+        f"{DIGEST_OF_EMPTY}  Linux/x64/lib/libwtpkcs11ecp.so\n", encoding="utf-8"
+    )
+
+    def fake_download_file(url, destination):
+        raise urllib.error.HTTPError(url, 500, "Server Error", {}, io.BytesIO(b""))
+
+    monkeypatch.setattr(download, "download_file", fake_download_file)
+
+    target = tmp_path / "libwtpkcs11ecp.so"
+    monkeypatch.setattr(
+        sys, "argv",
+        [
+            "download_wtpkcs11ecp.py",
+            "--version", "2.22.0.0",
+            "--artifact", "Linux/x64/lib/libwtpkcs11ecp.so",
+            "--checksum-file", str(checksum_file),
+            "--cache-dir", str(tmp_path / "cache"),
+            "--target", str(target),
+        ],
+    )
+    with pytest.raises(urllib.error.HTTPError) as excinfo:
+        download.main()
+    assert excinfo.value.code == 500
