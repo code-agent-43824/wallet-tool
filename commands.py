@@ -1590,6 +1590,9 @@ def run_command_generate_key_pair(
                         1,
                     )
                     if rv_attr != CKR_OK:
+                        # Буфер уже заполнен мнемоникой (частично или целиком):
+                        # затираем его, чтобы секрет не остался в памяти процесса.
+                        ctypes.memset(mnemonic_buf, 0, allocated_len)
                         print(
                             f'Ошибка получения атрибута: 0x{rv_attr:08X}',
                             file=sys.stderr,
@@ -1598,6 +1601,7 @@ def run_command_generate_key_pair(
                         mnemonic_attr.ulValueLen == unavailable_len
                         or mnemonic_attr.ulValueLen > allocated_len
                     ):
+                        ctypes.memset(mnemonic_buf, 0, allocated_len)
                         # Атрибут мог стать недоступным (или изменить длину)
                         # уже на втором вызове: string_at с такой длиной упал
                         # бы с MemoryError вместо диагностического сообщения.
