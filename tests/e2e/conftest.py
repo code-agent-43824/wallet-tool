@@ -17,15 +17,18 @@
     WT_SSH=machine15 WT_SERIAL=475f60d1 WT_PIN=12345678 \
     WT_TOOL_DIR=/opt/wallet-tool python -m pytest tests/e2e -v
 
-Тесты возвращают токен в исходное состояние: созданные ключи удаляются в
-finally, неверный PIN вводится не более одного раза за прогон (счётчик
-попыток восстанавливается последующим успешным входом).
+Тесты возвращают токен в исходное состояние: перед сессией и после неё все
+объекты стираются (--delete-key --force), поэтому пригодны только для
+тестовых токенов без важных данных. Неверный PIN вводится не более одного
+раза за прогон (счётчик попыток восстанавливается последующим успешным
+входом).
 """
 
 import os
 import re
 import shlex
 import subprocess
+import time
 import uuid
 
 import pytest
@@ -82,13 +85,45 @@ def pytest_collection_modifyitems(config, items):
 # --- Фикстуры ----------------------------------------------------------------
 
 
+def force_delete_all(wallet):
+    """Стереть ВСЕ объекты токена (--delete-key --force).
+
+    Токен фиксирует изменения асинхронно: после команды ждём, пока
+    листинг действительно опустеет.
+    """
+    rc, out = remote_tool(
+        ["--delete-key", "--force", "--wallet-id", str(wallet["slot"]), "--pin", WT_PIN]
+    )
+    assert rc == 0, f"--delete-key --force упал: {out}"
+    deadline = time.monotonic() + 20
+    listing = ""
+    while True:
+        rc, listing = remote_tool(
+            ["--list-keys", "--wallet-id", str(wallet["slot"]), "--pin", WT_PIN]
+        )
+        if rc == 0 and "Ключ №" not in listing:
+            return
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"токен не опустел за 20с после --force: {listing}")
+        time.sleep(1.0)
+
+
 @pytest.fixture(scope="session")
 def wallet():
-    """Резолв слота токена по серийнику (или первый найденный при 'auto')."""
+    """Резолв слота токена по серийнику (или первый найденный при 'auto').
+
+    Перед сессией токен стирается целиком (исходное состояние), после
+    сессии — стирается ещё раз (гарантированная чистка независимо от
+    результата тестов).
+    """
     if not WT_SSH:
         pytest.skip("WT_SSH не задана — укажите ssh-цель стенда, напр. WT_SSH=tp1")
     if WT_SLOT:
-        return {"slot": int(WT_SLOT), "serial": WT_SLOT and "(задан вручную)"}
+        resolved = {"slot": int(WT_SLOT), "serial": "(задан вручную)"}
+        force_delete_all(resolved)
+        yield resolved
+        force_delete_all(resolved)
+        return
 
     rc, out = remote_tool(["--list-wallets"])
     wallets = re.findall(
@@ -106,7 +141,10 @@ def wallet():
                 f"Токен с serial {WT_SERIAL} не найден (на стенде: {found})"
             )
         slot, serial = match[0]
-    return {"slot": int(slot), "serial": serial}
+    resolved = {"slot": int(slot), "serial": serial}
+    force_delete_all(resolved)
+    yield resolved
+    force_delete_all(resolved)
 
 
 @pytest.fixture(scope="session")
@@ -143,6 +181,28 @@ def key_number_by_id(out, key_id):
         if m and re.search(rf"CKA_ID: {re.escape(key_id)}\s*$", block, re.M):
             return int(m.group(1))
     return None
+
+
+def wait_key_state(wallet, key_id, present=True, timeout=20, interval=1.0):
+    """Дождаться появления/исчезновения ключа в листинге.
+
+    Токен фиксирует изменения асинхронно: сразу после generate/delete
+    повторный --list-keys из новой сессии иногда возвращает устаревший
+    список. Опрашиваем с интервалом до timeout секунд.
+    """
+    deadline = time.monotonic() + timeout
+    last = ""
+    while True:
+        out = list_keys(wallet)
+        if (key_number_by_id(out, key_id) is not None) == present:
+            return out
+        last = out
+        if time.monotonic() >= deadline:
+            raise AssertionError(
+                f"ключ {key_id!r} не {'появился' if present else 'исчез'} "
+                f"за {timeout}с; последний листинг: {last}"
+            )
+        time.sleep(interval)
 
 
 def generate_key(wallet, key):

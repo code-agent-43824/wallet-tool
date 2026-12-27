@@ -12,6 +12,7 @@ from conftest import (
     list_keys,
     remote_tool,
     verify_signature_remotely,
+    wait_key_state,
 )
 
 pytestmark = pytest.mark.e2e
@@ -25,6 +26,11 @@ class TestTokenPresence:
         assert wallet["serial"] in out, (
             f"serial {wallet['serial']} не в выводе: {out}"
         )
+
+    def test_token_empty_at_start(self, tool_ready, wallet):
+        """После предсессионного сброса на токене нет ключей."""
+        out = list_keys(wallet)
+        assert "Ключ №" not in out, f"токен не пуст после сброса: {out}"
 
     def test_wallet_info_fields(self, tool_ready, wallet):
         """--show-wallet-info отдаёт полную информацию об устройстве."""
@@ -71,9 +77,8 @@ class TestKeyLifecycle:
         """Генерация secp256 → ключ виден в списке → удаление → списка нет."""
         try:
             generate_key(wallet, unique_key)
-            out = list_keys(wallet)
+            out = wait_key_state(wallet, unique_key["id"], present=True)
             num = key_number_by_id(out, unique_key["id"])
-            assert num is not None, f"ключ не найден после генерации: {out}"
             assert unique_key["label"] in out
 
             rc, out = remote_tool(
@@ -83,8 +88,7 @@ class TestKeyLifecycle:
                 ]
             )
             assert rc == 0, f"delete-key упал: {out}"
-            out = list_keys(wallet)
-            assert key_number_by_id(out, unique_key["id"]) is None
+            wait_key_state(wallet, unique_key["id"], present=False)
         finally:
             cleanup_key(wallet, unique_key)
 
@@ -92,6 +96,7 @@ class TestKeyLifecycle:
         """Ключ персистентен: каждая команда = новая C_Initialize/сессия."""
         try:
             generate_key(wallet, unique_key)
+            wait_key_state(wallet, unique_key["id"], present=True)
             out1 = list_keys(wallet)
             out2 = list_keys(wallet)
             assert key_number_by_id(out1, unique_key["id"]) is not None
@@ -103,9 +108,8 @@ class TestKeyLifecycle:
 class TestSigning:
     def _generate_and_sign_data(self, wallet, unique_key, data_text):
         generate_key(wallet, unique_key)
-        out = list_keys(wallet)
+        out = wait_key_state(wallet, unique_key["id"], present=True)
         num = key_number_by_id(out, unique_key["id"])
-        assert num is not None
         rc, sign_out = remote_tool(
             [
                 "--sign", "--key-number", str(num),
@@ -136,9 +140,8 @@ class TestSigning:
         """Подпись по готовому 32-байтовому хэшу."""
         try:
             generate_key(wallet, unique_key)
-            out = list_keys(wallet)
+            out = wait_key_state(wallet, unique_key["id"], present=True)
             num = key_number_by_id(out, unique_key["id"])
-            assert num is not None
             rc, sign_out = remote_tool(
                 [
                     "--sign", "--key-number", str(num),
@@ -179,6 +182,7 @@ class TestMnemonicImport:
         try:
             # Одна генерация с --get-mnemonic: фраза F, ключ G на токене
             mnemonic = self._read_mnemonic(wallet, gen_key)
+            wait_key_state(wallet, gen_key["id"], present=True)
             assert len(mnemonic.split()) == 24
 
             rc, out = remote_tool(
@@ -192,7 +196,7 @@ class TestMnemonicImport:
             )
             assert rc == 0 and "успешно импортирован" in out, f"import упал: {out}"
 
-            out = list_keys(wallet)
+            out = wait_key_state(wallet, imp_key["id"], present=True)
             num_gen = key_number_by_id(out, gen_key["id"])
             num_imp = key_number_by_id(out, imp_key["id"])
             assert num_gen is not None and num_imp is not None
