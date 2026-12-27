@@ -977,16 +977,11 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
                 _, attrs = pair['private']
                 print('    Закрытый ключ')
                 if attrs is not None:
+                    # Значение закрытого ключа никогда не печатается: для
+                    # типов, отсутствующих в списке известных (включая
+                    # CKK_VENDOR_BIP32 и неопределённый тип), CKA_VALUE — это
+                    # секрет, и его вывод в консоль недопустим.
                     private_names = ['CKA_LABEL', 'CKA_ID']
-                    if key_type not in {
-                        CKK_GOSTR3410,
-                        CKK_EC,
-                        CKK_EC_EDWARDS,
-                        CKK_EC_MONTGOMERY,
-                        CKK_RSA,
-                    } and 'CKA_VALUE' in attrs:
-                        private_names.append('CKA_VALUE')
-
                     for name in private_names:
                         if name in attrs:
                             if name in {'CKA_LABEL', 'CKA_ID'}:
