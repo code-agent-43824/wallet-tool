@@ -186,8 +186,49 @@ def test_extract_from_zip_ignores_directory_entries(tmp_path):
     assert (tmp_path / "out.so").read_bytes() == b"payload"
 
 
+INDEX_HTML = (
+    '<html><body><a href="../">..</a>'
+    '<a href="./README.txt">README.txt</a>'
+    '<a href="./notes.txt">notes.txt</a></body></html>'
+)
+
+
+def test_resolve_zip_url_follows_readme(tmp_path, monkeypatch):
+    """Индекс → README.txt → первая ссылка «Скачать» = текущий зип."""
+    monkeypatch.setattr(download, "fetch_text", lambda url: INDEX_HTML if url.rstrip("/").endswith("wtpkcs11ecp") else "Архив перенесён.\nСкачать: https://nc.example.test/index.php/s/ABC123\n")
+    assert download.resolve_zip_url("https://mescheryakov.pro/downloads/wtpkcs11ecp") == "https://nc.example.test/index.php/s/ABC123/download"
+
+
+def test_resolve_zip_url_prefers_download_label_over_other_urls(tmp_path, monkeypatch):
+    readme = "Документация: https://example.test/docs\nСкачать: https://nc.example.test/index.php/s/ZIP9\n"
+    monkeypatch.setattr(download, "fetch_text", lambda url: INDEX_HTML if url.rstrip("/").endswith("archive") else readme)
+    assert download.resolve_zip_url("https://example.test/archive") == "https://nc.example.test/index.php/s/ZIP9/download"
+
+
+def test_resolve_zip_url_accepts_plain_zip_link(tmp_path, monkeypatch):
+    readme = "https://example.test/files/wtpkcs11ecp-2.22.0.0.zip\n"
+    monkeypatch.setattr(download, "fetch_text", lambda url: INDEX_HTML if url.rstrip("/").endswith("archive") else readme)
+    assert download.resolve_zip_url("https://example.test/archive") == (
+        "https://example.test/files/wtpkcs11ecp-2.22.0.0.zip"
+    )
+
+
+def test_resolve_zip_url_fails_closed_without_readme(tmp_path, monkeypatch):
+    monkeypatch.setattr(download, "fetch_text", lambda url: "<html><a href=\"./file.zip\">x</a></html>")
+    with pytest.raises(SystemExit) as excinfo:
+        download.resolve_zip_url("https://example.test/archive")
+    assert "does not list" in str(excinfo.value)
+
+
+def test_resolve_zip_url_fails_closed_without_link(tmp_path, monkeypatch):
+    monkeypatch.setattr(download, "fetch_text", lambda url: INDEX_HTML if url.rstrip("/").endswith("archive") else "ничего нет")
+    with pytest.raises(SystemExit) as excinfo:
+        download.resolve_zip_url("https://example.test/archive")
+    assert "does not contain a download URL" in str(excinfo.value)
+
+
 def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
-    """404 пофайлового URL → скачивается зип, member извлекается, пин проверяется."""
+    """404 пофайлового URL → индекс → README → зип, member извлекается, пин проверяется."""
     payload = b"zip-payload"
     digest = hashlib.sha256(payload).hexdigest()
     checksum_file = tmp_path / "pinned.sha256"
@@ -201,11 +242,18 @@ def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
         calls.append(("file", url))
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO(b""))
 
+    def fake_fetch_text(url):
+        calls.append(("text", url))
+        if url.rstrip("/").endswith("wtpkcs11ecp"):
+            return INDEX_HTML
+        return "Скачать: https://nc.example.test/index.php/s/ABC123\n"
+
     def fake_download_version_zip(url, destination):
         calls.append(("zip", url))
         shutil.copy2(zip_path, destination)
 
     monkeypatch.setattr(download, "download_file", fake_download_file)
+    monkeypatch.setattr(download, "fetch_text", fake_fetch_text)
     monkeypatch.setattr(download, "download_version_zip", fake_download_version_zip)
 
     target = tmp_path / "libwtpkcs11ecp.so"
@@ -222,7 +270,8 @@ def test_main_falls_back_to_zip_on_per_file_404(tmp_path, monkeypatch):
     )
     download.main()
 
-    assert [kind for kind, _ in calls] == ["file", "zip"]
+    assert [kind for kind, _ in calls] == ["file", "text", "text", "zip"]
+    assert calls[-1][1] == "https://nc.example.test/index.php/s/ABC123/download"
     assert target.read_bytes() == payload
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import tempfile
 import urllib.parse
@@ -21,11 +22,15 @@ HEX_DIGITS = set("0123456789abcdef")
 
 # Fallback: a single zip archive of the whole version directory. Individual
 # per-file URLs may be temporarily unavailable (archive host republishes
-# version folders), while the zip stays reachable. The zip is verified by the
-# same per-artifact SHA-256 pins, so the trust model does not change.
-DEFAULT_ARCHIVE_URL = (
-    "https://nc.mescheryakov.pro/index.php/s/fCWRYZAwfKZxTJj/download"
-)
+# version folders), while the zip stays reachable. The zip location is not
+# hard-coded: the archive index (DEFAULT_ARCHIVE_URL) contains a README.txt
+# with the current "Скачать: <url>" link, which is resolved at download time.
+# The zip itself is verified by the same per-artifact SHA-256 pins, so the
+# trust model does not change.
+DEFAULT_ARCHIVE_URL = "https://mescheryakov.pro/downloads/wtpkcs11ecp/"
+ARCHIVE_README_NAME = "README.txt"
+ARCHIVE_LINK_PATTERN = re.compile(r"https?://\S+", re.IGNORECASE)
+ARCHIVE_LINK_LABELS = ("скачать", "download", "zip", "архив")
 ARCHIVE_ZIP_TOP = "v{version}"
 
 
@@ -121,6 +126,61 @@ def download_version_zip(url: str, destination: Path) -> None:
         shutil.copyfileobj(response, handle)
 
 
+def fetch_text(url: str) -> str:
+    """Download a small text resource (index page / README)."""
+    request = urllib.request.Request(
+        url,
+        headers={"User-Agent": "wallet-tool-build-scripts"},
+    )
+    with urllib.request.urlopen(request) as response:
+        return response.read().decode("utf-8", errors="replace")
+
+
+def resolve_zip_url(index_url: str) -> str:
+    """Resolve the current whole-version zip URL from the archive index.
+
+    The index directory lists a README.txt whose first URL (labelled
+    «Скачать»/«Download») points at the current zip location. Resolving on
+    every fallback run means the zip can move (different host/share) without
+    touching this script; the downloaded zip is still pinned by SHA-256.
+    """
+    html = fetch_text(index_url.rstrip("/") + "/")
+    readme_names = {ARCHIVE_README_NAME, ARCHIVE_README_NAME.lower()}
+    readme_href = None
+    for match in re.finditer(r'href="([^"]+)"', html):
+        href = match.group(1)
+        name = href.rstrip("/").rsplit("/", 1)[-1]
+        if name in readme_names:
+            readme_href = href
+            break
+    if readme_href is None:
+        raise SystemExit(
+            f"Archive index {index_url} does not list {ARCHIVE_README_NAME}. "
+            "Cannot resolve the current zip location."
+        )
+    readme_url = urllib.parse.urljoin(index_url, readme_href)
+    readme_text = fetch_text(readme_url)
+
+    candidates = []
+    for line in readme_text.splitlines():
+        for match in ARCHIVE_LINK_PATTERN.finditer(line):
+            url = match.group(0).rstrip(".,;)")
+            lowered = line.lower()
+            if any(label in lowered for label in ARCHIVE_LINK_LABELS) or url.lower().endswith(".zip"):
+                candidates.append(url)
+    if not candidates:
+        raise SystemExit(
+            f"{readme_url} does not contain a download URL "
+            "(expected a line like 'Скачать: https://...')."
+        )
+    zip_url = candidates[0]
+    # Nextcloud-style share links point at the preview page; the file itself
+    # lives behind the /download suffix.
+    if "/index.php/s/" in zip_url and not zip_url.rstrip("/").endswith("/download"):
+        zip_url = zip_url.rstrip("/") + "/download"
+    return zip_url
+
+
 def extract_from_zip(zip_path: Path, zip_member: str, destination: Path) -> None:
     """Extract one file from the downloaded zip into destination."""
     with zipfile.ZipFile(zip_path) as archive:
@@ -186,7 +246,8 @@ def main() -> None:
         "--archive-url",
         default=DEFAULT_ARCHIVE_URL,
         help=(
-            "Fallback: URL of a single zip with the whole version directory "
+            "Fallback: URL of the archive index directory that contains a "
+            "README.txt pointing at the current whole-version zip "
             f"(default: {DEFAULT_ARCHIVE_URL})."
         ),
     )
@@ -228,13 +289,15 @@ def main() -> None:
                 if error.code != 404:
                     raise
                 # Per-file URL missing: fall back to the whole-version zip.
+                # Its location is resolved from the archive index each time.
                 zip_member = f"{ARCHIVE_ZIP_TOP.format(version=version)}/{artifact}"
+                zip_url = resolve_zip_url(args.archive_url)
                 print(
                     f"HTTP 404 for the per-file URL; falling back to the "
-                    f"version archive {args.archive_url} (member '{zip_member}')..."
+                    f"version archive {zip_url} (member '{zip_member}')..."
                 )
                 zip_path = Path(tmpdir) / "version.zip"
-                download_version_zip(args.archive_url, zip_path)
+                download_version_zip(zip_url, zip_path)
                 extract_from_zip(zip_path, zip_member, downloaded)
 
         verify_digest(downloaded, artifact, expected)
