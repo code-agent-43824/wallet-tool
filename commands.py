@@ -1578,7 +1578,8 @@ def run_command_generate_key_pair(
                         file=sys.stderr,
                     )
                 else:
-                    mnemonic_buf = (ctypes.c_char * mnemonic_attr.ulValueLen)()
+                    allocated_len = mnemonic_attr.ulValueLen
+                    mnemonic_buf = (ctypes.c_char * allocated_len)()
                     mnemonic_attr.pValue = ctypes.cast(
                         mnemonic_buf, ctypes.c_void_p
                     )
@@ -1591,6 +1592,17 @@ def run_command_generate_key_pair(
                     if rv_attr != CKR_OK:
                         print(
                             f'Ошибка получения атрибута: 0x{rv_attr:08X}',
+                            file=sys.stderr,
+                        )
+                    elif (
+                        mnemonic_attr.ulValueLen == unavailable_len
+                        or mnemonic_attr.ulValueLen > allocated_len
+                    ):
+                        # Атрибут мог стать недоступным (или изменить длину)
+                        # уже на втором вызове: string_at с такой длиной упал
+                        # бы с MemoryError вместо диагностического сообщения.
+                        print(
+                            'Мнемоническая фраза недоступна на токене.',
                             file=sys.stderr,
                         )
                     else:

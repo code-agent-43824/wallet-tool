@@ -498,3 +498,127 @@ def test_generate_mnemonic_two_sequential_operations(monkeypatch, capsys):
     # Две полные сессии: по одному login/logout на каждую.
     assert captured['logout_called'] == 2
     assert len(captured['login_args']) == 2
+
+
+def _override_mnemonic_value_length(pkcs11_mock, captured, value_length):
+    """Подменяет ответ токена на ВТОРОЙ вызов C_GetAttributeValue (запрос значения).
+
+    Первый вызов (запрос размера) ведёт себя как в базовом моке; на втором
+    вызове токен возвращает CKR_OK, но подставляет указанную длину.
+    """
+
+    def get_attribute_value(session, obj, attrs_ptr, count):
+        arr_type = structs.CK_ATTRIBUTE * count
+        attrs = ctypes.cast(attrs_ptr, ctypes.POINTER(arr_type)).contents
+        for attr in attrs:
+            if attr.type == structs.CKA_VENDOR_BIP39_MNEMONIC:
+                if not attr.pValue:
+                    attr.ulValueLen = len(captured['sample_mnemonic'])
+                    captured['mnemonic_size_requests'].append(attr.ulValueLen)
+                else:
+                    attr.ulValueLen = value_length
+                    captured['mnemonic_value_requests'] += 1
+        return 0
+
+    pkcs11_mock.C_GetAttributeValue = get_attribute_value
+
+
+def _counting_finalize(pkcs11_mock):
+    finalize_calls = []
+    orig_finalize = pkcs11_mock.C_Finalize
+
+    def counting_finalize(arg):
+        finalize_calls.append(1)
+        return orig_finalize(arg)
+
+    pkcs11_mock.C_Finalize = counting_finalize
+    return finalize_calls
+
+
+def test_generate_mnemonic_second_call_unavailable_length(monkeypatch, capsys):
+    """Гонка: атрибут недоступен на ВТОРОМ вызове (CKR_OK + unavailable length).
+
+    Раньше string_at с длиной 2**64-1 падал необработанным MemoryError вместо
+    диагностического сообщения. Ожидание: сообщение в stderr, мнемоника не
+    печатается, ресурсы сессии освобождены (logout и finalize).
+    """
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    finalize_calls = _counting_finalize(pkcs11_mock)
+    unavailable = ctypes.c_ulong(-1).value
+    _override_mnemonic_value_length(pkcs11_mock, captured, unavailable)
+
+    rc = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    captured_out = capsys.readouterr()
+    # Ключ сгенерирован — операция успешна, но мнемоника не прочитана
+    # (консистентно с поведением при unavailable на первом вызове).
+    assert rc == commands.EXIT_OK
+    assert 'Мнемоническая фраза недоступна на токене.' in captured_out.err
+    assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' not in captured_out.out
+    assert captured['mnemonic_value_requests'] == 1
+    # Очистка ресурсов: logout и finalize выполнены ровно один раз.
+    assert captured['logout_called'] == 1
+    assert len(finalize_calls) == 1
+    # Блокировка извлекаемости не выполнялась: значение не читалось.
+    assert captured['mnemonic_locked_value'] is None
+
+
+def test_generate_mnemonic_oversized_length_then_recovery(monkeypatch, capsys):
+    """Завышенная длина на втором вызове отклоняется; следующая операция штатна.
+
+    Последовательность из двух операций: первая получает некорректную длину
+    (больше выделенного буфера), вторая — нормальный ответ токена. Проверяем,
+    что после отказной ветки не остаётся испорченного состояния.
+    """
+    captured = {}
+    setup(monkeypatch, captured)
+    pkcs11_mock = pkcs11.load_pkcs11_lib()
+    finalize_calls = _counting_finalize(pkcs11_mock)
+    _override_mnemonic_value_length(
+        pkcs11_mock, captured, len(captured['sample_mnemonic']) + 100
+    )
+
+    rc1 = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='12',
+        cka_label='secp',
+        get_mnemonic=True,
+    )
+
+    out1 = capsys.readouterr()
+    assert rc1 == commands.EXIT_OK
+    assert 'Мнемоническая фраза недоступна на токене.' in out1.err
+    assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' not in out1.out
+    assert captured['logout_called'] == 1
+    assert len(finalize_calls) == 1
+
+    # Вторая операция с обычным моком: поведение не изменилось.
+    captured2 = {}
+    setup(monkeypatch, captured2)
+
+    rc2 = commands.generate_key_pair(
+        wallet_id=1,
+        pin='1111',
+        algorithm='secp256',
+        cka_id='13',
+        cka_label='secp2',
+        get_mnemonic=True,
+    )
+
+    out2 = capsys.readouterr()
+    assert rc2 == commands.EXIT_OK
+    assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' in out2.out
+    assert captured2['sample_mnemonic'].decode('utf-8') in out2.out
+    assert captured2['mnemonic_locked_value'] == 0
+    assert captured2['logout_called'] == 1
