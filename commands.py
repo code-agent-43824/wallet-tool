@@ -873,14 +873,12 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
 
         public_attrs_by_handle = {}
         public_handles_by_id = {}
-        public_order = []
 
         for handle in find_objects(pkcs11, session, CKO_PUBLIC_KEY):
             attrs = collect_attributes(handle)
             public_attrs_by_handle[handle] = attrs
             if attrs and 'CKA_ID' in attrs:
                 public_handles_by_id.setdefault(attrs['CKA_ID'], []).append(handle)
-            public_order.append(handle)
             add_object('public', handle, attrs)
 
         def find_public_key_by_id(key_id):
@@ -890,8 +888,6 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
             if not handles:
                 return None
             return handles.pop(0)
-
-        seen_public_handles = set()
 
         if logged_in:
             for handle in find_objects(pkcs11, session, CKO_PRIVATE_KEY):
@@ -906,20 +902,10 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
                 if attrs and 'CKA_ID' in attrs:
                     pub_handle = find_public_key_by_id(attrs['CKA_ID'])
                 if pub_handle is not None:
-                    seen_public_handles.add(pub_handle)
                     entry['public'] = (
                         pub_handle,
                         public_attrs_by_handle.get(pub_handle),
                     )
-                elif 'public' in entry:
-                    # keep previously collected public data if available
-                    pass
-
-        for handle in public_order:
-            if handle in seen_public_handles:
-                continue
-            attrs = public_attrs_by_handle.get(handle)
-            add_object('public', handle, attrs)
 
         print('Список ключей в кошельке:')
         sorted_pairs = sort_key_pairs(objects)
