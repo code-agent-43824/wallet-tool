@@ -1532,6 +1532,43 @@ def run_command_generate_key_pair(
 
             print('Ключевая пара успешно сгенерирована.')
             if get_mnemonic:
+
+                def lock_mnemonic():
+                    ck_false_local = ctypes.c_ubyte(0)
+                    lock_attr = CK_ATTRIBUTE(
+                        type=CKA_VENDOR_BIP39_MNEMONIC_IS_EXTRACTABLE,
+                        pValue=ctypes.cast(
+                            ctypes.pointer(ck_false_local), ctypes.c_void_p
+                        ),
+                        ulValueLen=1,
+                    )
+                    return pkcs11.C_SetAttributeValue(
+                        session,
+                        priv_handle.value,
+                        ctypes.byref(lock_attr),
+                        1,
+                    )
+
+                def fail_mnemonic(message):
+                    # Получить мнемонику не удалось, но ключ уже создан:
+                    # извлечение мнемоники обязаны заблокировать и в этом
+                    # случае, иначе ключ останется на токене с извлекаемой
+                    # фразой, а код возврата сообщит об успехе.
+                    print(message, file=sys.stderr)
+                    rv_lock = lock_mnemonic()
+                    if rv_lock != CKR_OK:
+                        print(
+                            'Заблокировать извлечение мнемонической фразы '
+                            f'не удалось: 0x{rv_lock:08X}',
+                            file=sys.stderr,
+                        )
+                        return EXIT_ERROR
+                    print(
+                        'Извлечение мнемонической фразы заблокировано.',
+                        file=sys.stderr,
+                    )
+                    return EXIT_OK
+
                 mnemonic_attr = CK_ATTRIBUTE(
                     type=CKA_VENDOR_BIP39_MNEMONIC,
                     pValue=None,
@@ -1545,23 +1582,20 @@ def run_command_generate_key_pair(
                 )
                 unavailable_len = ctypes.c_ulong(-1).value
                 if rv_attr != CKR_OK:
-                    print(
-                        f'Ошибка получения атрибута: 0x{rv_attr:08X}',
-                        file=sys.stderr,
+                    return fail_mnemonic(
+                        f'Ошибка получения атрибута: 0x{rv_attr:08X}'
                     )
                 elif mnemonic_attr.ulValueLen == unavailable_len:
                     # CK_UNAVAILABLE_INFORMATION: токен пометил атрибут
                     # мнемоники недоступным (например, sensitive). Буфер
                     # запрашивать бессмысленно — иначе попробуем выделить
                     # 2**64-1 байт и упадём с MemoryError.
-                    print(
-                        'Мнемоническая фраза недоступна на токене.',
-                        file=sys.stderr,
+                    return fail_mnemonic(
+                        'Мнемоническая фраза недоступна на токене.'
                     )
                 elif mnemonic_attr.ulValueLen == 0:
-                    print(
-                        'Мнемоническая фраза не возвращена токеном.',
-                        file=sys.stderr,
+                    return fail_mnemonic(
+                        'Мнемоническая фраза не возвращена токеном.'
                     )
                 else:
                     allocated_len = mnemonic_attr.ulValueLen
@@ -1579,9 +1613,8 @@ def run_command_generate_key_pair(
                         # Буфер уже заполнен мнемоникой (частично или целиком):
                         # затираем его, чтобы секрет не остался в памяти процесса.
                         ctypes.memset(mnemonic_buf, 0, allocated_len)
-                        print(
-                            f'Ошибка получения атрибута: 0x{rv_attr:08X}',
-                            file=sys.stderr,
+                        return fail_mnemonic(
+                            f'Ошибка получения атрибута: 0x{rv_attr:08X}'
                         )
                     elif (
                         mnemonic_attr.ulValueLen == unavailable_len
@@ -1591,9 +1624,8 @@ def run_command_generate_key_pair(
                         # Атрибут мог стать недоступным (или изменить длину)
                         # уже на втором вызове: string_at с такой длиной упал
                         # бы с MemoryError вместо диагностического сообщения.
-                        print(
-                            'Мнемоническая фраза недоступна на токене.',
-                            file=sys.stderr,
+                        return fail_mnemonic(
+                            'Мнемоническая фраза недоступна на токене.'
                         )
                     else:
                         mnemonic_bytes = ctypes.string_at(
@@ -1612,20 +1644,7 @@ def run_command_generate_key_pair(
                         print(mnemonic_text)
                         print('=============================================\n')
 
-                        ck_false_local = ctypes.c_ubyte(0)
-                        lock_attr = CK_ATTRIBUTE(
-                            type=CKA_VENDOR_BIP39_MNEMONIC_IS_EXTRACTABLE,
-                            pValue=ctypes.cast(
-                                ctypes.pointer(ck_false_local), ctypes.c_void_p
-                            ),
-                            ulValueLen=1,
-                        )
-                        rv_lock = pkcs11.C_SetAttributeValue(
-                            session,
-                            priv_handle.value,
-                            ctypes.byref(lock_attr),
-                            1,
-                        )
+                        rv_lock = lock_mnemonic()
                         ctypes.memset(
                             mnemonic_attr.pValue, 0, mnemonic_attr.ulValueLen
                         )

@@ -333,8 +333,9 @@ def test_generate_mnemonic_unavailable_length(monkeypatch, capsys):
     # Ресурсы сессии освобождены: logout и finalize выполнены.
     assert captured['logout_called'] == 1
     assert len(finalize_calls) == 1
-    # Блокировка извлекаемости мнемоники не менялась (минимальный фикс).
-    assert captured['mnemonic_locked_value'] is None
+    # Блокировка извлекаемости мнемоники обязательна и при недоступной
+    # фразе: иначе ключ останется на токене с извлекаемой мнемоникой.
+    assert captured['mnemonic_locked_value'] == 0
 
 
 def test_generate_mnemonic_zero_length_still_clean(monkeypatch, capsys):
@@ -568,8 +569,9 @@ def test_generate_mnemonic_second_call_unavailable_length(monkeypatch, capsys):
     # Очистка ресурсов: logout и finalize выполнены ровно один раз.
     assert captured['logout_called'] == 1
     assert len(finalize_calls) == 1
-    # Блокировка извлекаемости не выполнялась: значение не читалось.
-    assert captured['mnemonic_locked_value'] is None
+    # Блокировка извлекаемости выполняется и когда значение не читалось:
+    # она не требует чтения мнемоники и защищает ключ от извлечения фразы.
+    assert captured['mnemonic_locked_value'] == 0
 
 
 def test_generate_mnemonic_oversized_length_then_recovery(monkeypatch, capsys):
