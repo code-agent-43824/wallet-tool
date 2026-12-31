@@ -135,7 +135,7 @@ def test_shipped_checksum_file_covers_the_assets_ci_downloads():
     checksums = download.load_checksums(download.DEFAULT_CHECKSUM_FILE)
     for artifact in (
         "Linux/x64/lib/libwtpkcs11ecp.so",
-        "Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.22.0.0/wtpkcs11ecp",
+        "Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.17.8.0/wtpkcs11ecp",
         "Windows/x64/wtpkcs11ecp.dll",
     ):
         assert artifact in checksums, f"нет пина для {artifact}"
