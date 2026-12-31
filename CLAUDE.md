@@ -1,16 +1,17 @@
-# CLAUDE.md
-
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
-## Rules
-
 @AGENTS.md
 
-The rules live there and only there — this file never restates them. Read `AGENTS.md` first,
-then `HANDOFF.md`, `docs/STATUS.md` and `docs/PLAN.md`. Commands, settled decisions,
-deployment and what the owner reviews are in the appendix at the bottom of `AGENTS.md`.
+# wallet-tool
 
-What follows is the map of the code.
+The shared rules come from [coding-rules](https://github.com/code-agent-43824/coding-rules).
+Keep project-specific instructions here when refreshing the canonical file.
+
+## Development commands
+
+Use Python 3.11+ from the repository root. The dev container uses Python 3.12.
+Install test dependencies with `python -m pip install -r requirements-dev.txt`,
+then run `python -m pytest`. For a local build, install `requirements-build.txt`
+and run `pyinstaller --onefile main.py`. Check the executable with `--version`.
+See `README.md` for the vendor library configuration.
 
 ## What this is
 
@@ -26,8 +27,8 @@ There is no `pyca/pkcs11` or any other binding — the whole FFI layer is hand-w
 | File | Role |
 | --- | --- |
 | `main.py` | `argparse` setup, PIN input, and one flat chain of `if`s that picks the command |
-| `commands.py` | Everything else — 1900 lines, all command logic and console output |
-| `version.py` | `__version__`, the only place the version lives — see `AGENTS.md` |
+| `commands.py` | Command logic and console output |
+| `version.py` | `__version__`, the only place the version lives — see Version discipline below |
 | `pkcs11.py` | Loads the shared library; the `@pkcs11_command` decorator |
 | `pkcs11_structs.py` | `CK_*` structures and every PKCS#11 constant the tool uses |
 | `pkcs11_definitions.py` | `define_pkcs11_functions()` — `argtypes`/`restype` for each `C_*` call |
@@ -154,13 +155,9 @@ from consuming a line of stdin — every other command asks. Comparing `args.pin
 
 ## Tests
 
-`tests/` replaces the shared library with a `SimpleNamespace` whose `C_*` attributes are
-plain Python functions. They drive real `ctypes` buffers — a mock reads its template back
-through `ctypes.cast(template_ptr, ctypes.POINTER(CK_ATTRIBUTE * count))` — so they do catch
-marshalling mistakes. They prove nothing about the device.
-
-Each file has its own `sys.path.insert(0, ...)` pointing at the repo root; there is no
-`conftest.py` and no packaging. Run `pytest` from the repository root or the imports fail.
+Run `python -m pytest` from the repository root. Unit tests use real `ctypes`
+buffers with simulated PKCS#11 functions. Reuse `tests/key_objects.py` for
+listing and key selection tests. The default run skips `tests/e2e/`.
 
 ## What is not in this repository
 
@@ -169,3 +166,53 @@ Each file has its own `sys.path.insert(0, ...)` pointing at the repo root; there
 - A `requirements.txt` for running the tool: it has no runtime dependencies beyond the
   standard library.
 - Any way to exercise the token without hardware.
+
+## Settled decisions
+
+- **The vendor library `wtpkcs11ecp` is never committed.** It is fetched by
+  `scripts/download_wtpkcs11ecp.py` from the versioned static archive and is covered
+  by `.gitignore` (`*.so`, `*.dll`, `*.dylib`). Each artifact is pinned by SHA-256 in
+  the repository. The archive URLs are deployment configuration (repo variables /
+  env), never stored in the code. Reason: vendor binaries and infrastructure stay
+  out of git, while SHA-256 pins make the build reproducible regardless of where
+  the archive lives.
+- **Console output, error messages and CLI help are in Russian; identifiers are in English.**
+  Reason: the tool is used by Russian-speaking operators. Tests assert on the exact
+  Russian strings, so a wording change is a change in two places.
+- **Every command re-runs `C_Initialize` / `C_Finalize` and opens its own session.**
+  There is no long-lived handle and no daemon. Reason: the process is a one-shot CLI; a
+  crashed command must not leave the token logged in.
+- **`main.py` dispatches with a plain chain of `if`s, not subparsers.** Reason: every
+  command is a flag on one flat namespace, and the shape is asserted by the tests. Each
+  branch returns the command's exit code, which `main()` hands to `sys.exit`.
+- **No linter, no formatter, no changelog** — nothing gates the trunk except `pytest`;
+  release history lives in GitHub Releases. Do not add one without the owner's decision.
+
+## Version discipline
+
+`version.py` holds `__version__` and is the only place the number lives; `main.py` imports
+it for `--version`. It carries the version the **next** release will have, so raise it in
+the change that readies the release, not after. Releases are tagged `vMAJOR.MINOR`
+and are cut by hand on GitHub.
+Publishing one triggers `.github/workflows/release.yml`, which builds and attaches the
+artifacts. Publishing a release is **the owner's action** — an agent never cuts a release.
+
+## Deployment
+
+A push to the trunk builds executables for Linux, macOS and Windows; nothing is published
+from it. Artifacts reach users only when the owner publishes a GitHub Release.
+
+The vendor archive is separate static infrastructure maintained by the archive owner
+(Watson). Version directories are immutable: publish a new directory, verify every
+required file over HTTPS, then update the pinned version (repo variable) and SHA-256
+in the repository. Never replace a file at an existing versioned URL.
+
+## What the owner reviews
+
+**Everything that touches the token is verified by the owner on real hardware.** The default
+suite uses PKCS#11 mocks. The owner runs the destructive hardware suite on a dedicated
+token following `tests/e2e/README.md`.
+
+Pause and hand over to the owner after any change to key generation, key import, signing,
+deletion or the PIN, and say plainly in the report that the change was not run against
+hardware.
