@@ -54,7 +54,7 @@ jobs:
         run: |
           python scripts/download_wtpkcs11ecp.py \
             --version "$PKCS11_VERSION" \
-            --artifact Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.22.0.0/wtpkcs11ecp \
+            --artifact Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.17.8.0/wtpkcs11ecp \
             --target wtpkcs11ecp.dylib
 
       - name: Build executable

@@ -1,25 +1,24 @@
-# SHA-256 библиотек wtpkcs11ecp 2.22.0.0 (тег v2.22.0.0, сборка wt-production
-# от 16.10.2026, commit ed80aa25). Источник артефактов — версионированный
-# статический архив, URLs которого задаются конфигурацией окружения
-# (repo variables в CI / env или флаги при ручном запуске) и НЕ хранятся
-# в репозитории.
+# SHA-256 библиотек wtpkcs11ecp 2.17.8.0 (сборка wt-production, commit 82105551,
+# билд от 16.09.2026). Источник артефактов — GitHub Pages этого репозитория
+# (pkcs11/, URLs задаются конфигурацией окружения: repo variables в CI / env
+# или флаги при ручном запуске — НЕ хранятся в репозитории).
 # Формат совпадает с выводом sha256sum: <контрольная сумма>  <путь внутри версии>.
 #
+# Почему не 2.22.0.0: в 2.22.0.0 (обе сборки — ed80aa25 и b63d2a89) регрессия
+# C_FindObjects — C_FindObjectsInit проходит, C_FindObjects всегда возвращает
+# CKR_FUNCTION_FAILED (0x6) на Rutoken Wallet (fw 32.2); воспроизводится
+# внешним OpenSC pkcs11-tool. 2.17.8.0 — новейшая рабочая сборка (проверено
+# e2e на токене 475f60d1, 2026-12-31).
+#
 # Как обновить при подъёме версии библиотеки:
-#   1. получить свежий версионированный зип (каталог v<версия>/ внутри);
+#   1. получить сборку (builds.aktivco.ru pkcs11ecp-wt-production/<sha>.zip);
 #   2. закрепить SHA-256 каждого бинарника ниже;
-#   3. поднять WTPKCS11_VERSION (repo variable / env) — пути артефактов
-#      соответствуют раскладке внутри зипа.
+#   3. обновить файлы в ветке gh-pages (pkcs11/<версия>/... и зип);
+#   4. поднять WTPKCS11_VERSION (repo variable / env) — пути артефактов
+#      соответствуют раскладке внутри зипа; в build-macos.yml путь артефакта
+#      содержит версию (Versions/<версия>/) — правится синхронно.
 # Замена файла по существующему URL без правки пина остановит сборку, и так и задумано.
 
-d0a6666a1049d1b171ef2b7476b7651b3255ccb031b9b48de5fb87739a3a2e54  Android/arm64/libwtpkcs11ecp.so
-0d1936c4b36318a109149bae90183bb92fb1706f8994a35c46f652faf78e9d0e  Android/armv7a/libwtpkcs11ecp.so
-a7961b285a1278763e513faa2c94262619fa1796d802876a418264cd30c9cf69  FreeBSD/x32/libwtpkcs11ecp.so
-6070161e3639101ed046975b3843ae4af48418e6fed51e9f9c5efcc6544453b8  FreeBSD/x64/libwtpkcs11ecp.so
-3411524f4c4c619596873565399fc608e5189732d04f93569d62a33acfa678a9  iOS/arm64/framework/wtpkcs11ecp.framework/wtpkcs11ecp
-783c18bcb7720fdc4aa35461ffa0284a49a6bf03937e927d8ab80afdeb758f56  iOS/x86_64+arm64-simulator/framework/wtpkcs11ecp.framework/wtpkcs11ecp
-45af2fa39323444228c0661ee69057e3436562ecc287788c2f433329d83c1739  Linux/x32/lib/libwtpkcs11ecp.so
-bb510c47d64fd97a9c8c995214dc6f187f0b6b1d0cdc63dbf728bf15be382095  Linux/x64/lib/libwtpkcs11ecp.so
-08e67f82b80611c591f0d3b87f2353365e90657dd80c4bb5fa2e7a85bc1474b0  Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.22.0.0/wtpkcs11ecp
-5e9621f80fae755e594ce9e18e5710606970345b31c11e457cc207c5544fd2d7  Windows/x32/wtpkcs11ecp.dll
-466ec355d27579c6a8ff6af9f965eb255e0717054aeffb99b7cf7ce20450c546  Windows/x64/wtpkcs11ecp.dll
+d31b21d7d6d603c983c6e59d9b32d8a0950f7f2df65735dbaf34e61dd21b9b1f  Linux/x64/lib/libwtpkcs11ecp.so
+d0f957b8daac73d8f93c9f332cb13a9417a1669453e5138fa57a307005a87d1d  Mac/x64+arm64/framework/wtpkcs11ecp.framework/Versions/2.17.8.0/wtpkcs11ecp
+68201a0eafde4f7336534d59c63230baf5bc2637ecbb7282728d4f2a7a3ae0ef  Windows/x64/wtpkcs11ecp.dll
