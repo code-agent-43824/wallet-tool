@@ -538,10 +538,14 @@ def collect_key_pairs(pkcs11, session):
 
     def add_handle(kind, handle):
         key_id = read_key_id(pkcs11, session, handle)
-        for entry in pairs:
-            if entry['key_id'] == key_id and kind not in entry:
-                entry[kind] = handle
-                return
+        # Объекты без CKA_ID (пустой или отсутствующий) невозможно сопоставить
+        # по идентификатору: склеивать их в пару нельзя, иначе два несвязанных
+        # ключа удалятся/используются как один. Каждому — отдельная запись.
+        if key_id:
+            for entry in pairs:
+                if entry['key_id'] == key_id and kind not in entry:
+                    entry[kind] = handle
+                    return
         pairs.append({'key_id': key_id, kind: handle})
 
     for handle in find_objects(pkcs11, session, CKO_PUBLIC_KEY):
@@ -863,10 +867,14 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
             key_id = key_id_override
             if key_id is None and attrs and 'CKA_ID' in attrs:
                 key_id = attrs['CKA_ID']
-            for entry in objects:
-                if entry['key_id'] == key_id and kind not in entry:
-                    entry[kind] = (handle, attrs)
-                    return entry
+            # Слияние в пару только по непустому CKA_ID: безымянные объекты
+            # несопоставимы и обязаны попадать в отдельные записи, иначе
+            # нумерация key-number разъезжается с --delete-key/--sign.
+            if key_id:
+                for entry in objects:
+                    if entry['key_id'] == key_id and kind not in entry:
+                        entry[kind] = (handle, attrs)
+                        return entry
             entry = {'key_id': key_id, kind: (handle, attrs)}
             objects.append(entry)
             return entry
@@ -877,7 +885,7 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
         for handle in find_objects(pkcs11, session, CKO_PUBLIC_KEY):
             attrs = collect_attributes(handle)
             public_attrs_by_handle[handle] = attrs
-            if attrs and 'CKA_ID' in attrs:
+            if attrs and attrs.get('CKA_ID'):
                 public_handles_by_id.setdefault(attrs['CKA_ID'], []).append(handle)
             add_object('public', handle, attrs)
 
@@ -899,7 +907,7 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
                     entry['key_id'] = key_id
 
                 pub_handle = None
-                if attrs and 'CKA_ID' in attrs:
+                if attrs and attrs.get('CKA_ID'):
                     pub_handle = find_public_key_by_id(attrs['CKA_ID'])
                 if pub_handle is not None:
                     entry['public'] = (

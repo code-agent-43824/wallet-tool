@@ -182,9 +182,13 @@ def test_delete_pair_with_same_id_enumeration(monkeypatch):
         },
     )
 
+    # Объекты без CKA_ID не склеиваются в пары: каждый — свой key-number.
+    # Порядок нумерации: publics 10, 20, 30, затем privates 11, 21, 31,
+    # поэтому key-number=2 — это открытый ключ с хэндлом 20, и удаляется
+    # ровно он, а не «пара» из несвязанных объектов.
     commands.delete_key_pair(wallet_id=1, pin='0000', key_number=2)
 
-    assert destroyed == [21, 20]
+    assert destroyed == [20]
     assert logout_called == [True]
 
 
