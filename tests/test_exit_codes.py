@@ -161,7 +161,82 @@ def test_generate_with_unknown_algorithm_reports_error(monkeypatch, capsys):
         )
         == commands.EXIT_ERROR
     )
-    assert 'Неверный тип ключа' in capsys.readouterr().out
+    assert 'Неверный тип ключа' in capsys.readouterr().err
+
+
+def test_generate_unknown_algorithm_keeps_stdout_clean_and_closes_session(
+    monkeypatch, capsys
+):
+    """Ошибка валидации уходит в stderr, stdout чист, сессия закрыта."""
+    pkcs11_mock = make_session_mock(monkeypatch)
+    closed_sessions = []
+    pkcs11_mock.C_CloseSession = lambda session: closed_sessions.append(session)
+
+    assert (
+        commands.run_command_generate_key_pair(
+            pkcs11_mock, wallet_id=0, pin='0000',
+            algorithm='нет такого', cka_id='id', cka_label='label',
+        )
+        == commands.EXIT_ERROR
+    )
+    captured = capsys.readouterr()
+    assert 'Неверный тип ключа' in captured.err
+    assert 'допустимы: rsa1024, rsa2048, secp256, ed25519, gost' in captured.err
+    assert captured.out == ''
+    assert [s.value for s in closed_sessions] == [7]
+
+
+def test_generate_after_validation_error_next_call_succeeds(monkeypatch, capsys):
+    """После валидационной ошибки следующая генерация в том же процессе работает."""
+    mechanisms = []
+    pkcs11_mock = SimpleNamespace()
+    pkcs11_mock.C_Initialize = lambda _: 0
+    pkcs11_mock.C_Finalize = lambda _: 0
+
+    def open_session(slot, flags, app, notify, session_ptr):
+        session_ptr._obj.value = 7
+        return 0
+
+    pkcs11_mock.C_OpenSession = open_session
+    pkcs11_mock.C_CloseSession = lambda session: 0
+    pkcs11_mock.C_Login = lambda *args: 0
+    pkcs11_mock.C_Logout = lambda session: 0
+
+    def generate_key_pair(
+        session, mech_ptr, pub_tpl, pub_count, priv_tpl, priv_count,
+        pub_h, priv_h,
+    ):
+        mech = ctypes.cast(
+            mech_ptr, ctypes.POINTER(structs.CK_MECHANISM)
+        ).contents
+        mechanisms.append(mech.mechanism)
+        pub_h._obj.value = 11
+        priv_h._obj.value = 12
+        return 0
+
+    pkcs11_mock.C_GenerateKeyPair = generate_key_pair
+    monkeypatch.setattr(commands, 'define_pkcs11_functions', lambda x: None)
+
+    assert (
+        commands.run_command_generate_key_pair(
+            pkcs11_mock, wallet_id=0, pin='0000',
+            algorithm='нет такого', cka_id='id', cka_label='label',
+        )
+        == commands.EXIT_ERROR
+    )
+    assert (
+        commands.run_command_generate_key_pair(
+            pkcs11_mock, wallet_id=0, pin='0000',
+            algorithm='ed25519', cka_id='id', cka_label='label',
+        )
+        == commands.EXIT_OK
+    )
+
+    assert len(mechanisms) == 1
+    captured = capsys.readouterr()
+    assert captured.err.count('Неверный тип ключа') == 1
+    assert 'Ключевая пара успешно сгенерирована.' in captured.out
+    assert 'Неверный тип ключа' not in captured.out
 
 
 def test_change_pin_without_new_pin_reports_error(monkeypatch, capsys):

@@ -1195,7 +1195,11 @@ def run_command_generate_key_pair(
             )
             had_error = True
         if algorithm not in {'rsa1024', 'rsa2048', 'secp256', 'ed25519', 'gost'}:
-            print('Неверный тип ключа')
+            print(
+                'Неверный тип ключа; допустимы: rsa1024, rsa2048, secp256, '
+                'ed25519, gost',
+                file=sys.stderr,
+            )
             had_error = True
         if had_error:
             return EXIT_ERROR
