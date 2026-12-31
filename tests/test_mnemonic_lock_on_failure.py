@@ -16,23 +16,11 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import commands
 import pkcs11
 import pkcs11_structs as structs
-from test_generate_keypair import setup
+from test_generate_keypair import _counting_finalize, setup
 
 CKR_DEVICE_ERROR = 0x00000030
 CKR_TOKEN_WRITE_PROTECTED = 0x00000052
 UNAVAILABLE_LEN = ctypes.c_ulong(-1).value
-
-
-def _finalize_counter(pkcs11_mock):
-    finalize_calls = []
-    orig_finalize = pkcs11_mock.C_Finalize
-
-    def counting_finalize(arg):
-        finalize_calls.append(1)
-        return orig_finalize(arg)
-
-    pkcs11_mock.C_Finalize = counting_finalize
-    return finalize_calls
 
 
 def _fail_size_request(pkcs11_mock, rv):
@@ -81,7 +69,7 @@ def test_lock_attempted_when_retrieval_fails(monkeypatch, capsys):
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _fail_size_request(pkcs11_mock, CKR_DEVICE_ERROR)
 
     rc = commands.generate_key_pair(
@@ -94,7 +82,7 @@ def test_lock_attempted_when_retrieval_fails(monkeypatch, capsys):
     )
 
     out = capsys.readouterr()
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     # Ключевой инвариант: мнемоника заблокирована даже при ошибке получения.
     assert captured['mnemonic_locked_value'] == 0, (
         'мнемоническая фраза осталась извлекаемой на токене после ошибки '
@@ -124,7 +112,7 @@ def test_lock_attempted_when_attr_unavailable(monkeypatch, capsys):
     )
 
     out = capsys.readouterr()
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert captured['mnemonic_locked_value'] == 0, (
         'мнемоническая фраза осталась извлекаемой, когда токен пометил '
         'атрибут недоступным'
@@ -138,7 +126,7 @@ def test_lock_failure_returns_error(monkeypatch, capsys):
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _fail_size_request(pkcs11_mock, CKR_DEVICE_ERROR)
     _fail_set_attribute_value(pkcs11_mock, captured, CKR_TOKEN_WRITE_PROTECTED)
 
@@ -196,7 +184,7 @@ def test_failing_then_successful_sequence(monkeypatch, capsys):
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _fail_size_request(pkcs11_mock, CKR_DEVICE_ERROR)
 
     rc1 = commands.generate_key_pair(
@@ -208,7 +196,7 @@ def test_failing_then_successful_sequence(monkeypatch, capsys):
         get_mnemonic=True,
     )
     out1 = capsys.readouterr()
-    assert rc1 == commands.EXIT_OK
+    assert rc1 == commands.EXIT_ERROR
     assert captured['mnemonic_locked_value'] == 0
     assert 'Извлечение мнемонической фразы заблокировано.' in out1.err
 
@@ -218,7 +206,6 @@ def test_failing_then_successful_sequence(monkeypatch, capsys):
     fresh = make_pkcs11_mock(captured)
     pkcs11_mock.C_GetAttributeValue = fresh.C_GetAttributeValue
     pkcs11_mock.C_SetAttributeValue = fresh.C_SetAttributeValue
-    _finalize_counter(pkcs11_mock)
     finalize_before_second = len(finalize_calls)
 
     rc2 = commands.generate_key_pair(

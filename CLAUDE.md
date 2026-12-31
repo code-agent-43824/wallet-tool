@@ -89,17 +89,17 @@ fails otherwise, and also pins that the packed structures carry no padding.
 **Reading an attribute takes two `C_GetAttributeValue` calls.** `safe_get_attributes()`
 asks for the length first (`pValue=None`), allocates, then asks again. It returns `None` for
 the whole object on `CKR_OBJECT_HANDLE_INVALID` and skips an attribute whose length comes
-back as `(CK_ULONG)-1`. Never call `C_GetAttributeValue` directly — go through it.
+back as `(CK_ULONG)-1`. Use this helper for ordinary attributes.
+`_read_mnemonic` handles the secret phrase separately so it can zero the entire buffer
+and report a failed read even when the subsequent lock succeeds.
 `CKA_KEY_TYPE` is the one attribute it decodes, into an `int` using `sys.byteorder`;
 everything else stays `bytes`.
 
-**`key-number` is a position, not an identifier.** `sort_key_pairs` defines the order —
-by `CKA_ID`, ties broken by discovery order, 1-based — and `collect_key_pairs` builds the
-list `--delete-key` and `--sign` index into. `--list-keys` pairs handles differently
-(it carries attributes alongside them) but takes its order from the same `sort_key_pairs`.
-A number is still only valid against a listing made with the *same* PIN state:
-`--list-keys` without `--pin` sees public keys only, so its numbering can differ from what
-`--delete-key --pin ...` will act on.
+**`key-number` is a one-based position.** `collect_key_pairs` defines the order for
+`--list-keys`, `--delete-key` and `--sign`. Public entries always come first. Login
+adds matching private keys by nonempty `CKA_ID` and appends unmatched private
+entries. Both groups are sorted by ID, preserving discovery order for ties.
+Refresh the listing when the token contents change.
 
 **Key derivation for `--import-key` happens in Python, not on the token.**
 `run_command_import_keys` does BIP39 itself — `PBKDF2-HMAC-SHA512(mnemonic, b"mnemonic",
@@ -128,9 +128,7 @@ imported before and after yields different keys.
 `load_pkcs11_lib()` builds its path from `os.path.dirname(sys.executable)`. In a PyInstaller
 `--onefile` build that is `dist/`, which is why CI copies the `.so`/`.dll`/`.dylib` there and
 why it works. Running `python main.py` from a checkout looks beside the **Python
-interpreter** instead — so the README's "put the library into the working directory" only
-holds for the built binary. Expect `RuntimeError: Ошибка загрузки ...` from a source
-checkout unless the library sits next to the interpreter.
+interpreter**. Without the library there, commands that access the token will fail to load it.
 
 **Commands report failure through the exit code.** `run_command_*` returns `EXIT_OK` or
 `EXIT_ERROR`, the decorated wrapper passes it through, and `main()` ends in `sys.exit`.

@@ -8,7 +8,11 @@ and ``--key-label`` must be specified. Use ``--get-mnemonic`` to get mnemonic
 phrase during key pair generation. ``--force`` parameter usage deletes all
 objects.
 
-Put the wtpkcs11ecp library into programm working directory.
+Place the wtpkcs11ecp library next to the executable.
+
+If `--get-mnemonic` cannot retrieve the requested 24 words or lock further
+extraction, the command exits with an error. The key may already exist on
+the token. Check its status and your backup before using it or retrying.
 
 ## Development commands
 
@@ -20,7 +24,11 @@ Put the wtpkcs11ecp library into programm working directory.
 | Run one test | `python -m pytest tests/test_sign.py::test_sign_hash_ec_success` |
 | Install build dependencies | `pip install -r requirements-build.txt` |
 | Build the executable | `pyinstaller --onefile main.py` (writes `dist/main`) |
-| Fetch the vendor PKCS#11 library | `python scripts/download_wtpkcs11ecp.py --artifact linux-x64/libwtpkcs11ecp.so` |
+| Fetch the vendor PKCS#11 library | `python scripts/download_wtpkcs11ecp.py --artifact Linux/x64/lib/libwtpkcs11ecp.so` |
+
+The download requires `WTPKCS11_BASE_URL`, `WTPKCS11_ARCHIVE_URL` and
+`WTPKCS11_VERSION`. The default test run skips [hardware tests](tests/e2e/README.md).
+Those tests erase the selected test token.
 
 ## PIN-code
 
@@ -40,6 +48,12 @@ and then the new PIN-code, in that order.
 
 For ``--list-keys`` the PIN-code stays optional: without ``--pin`` at all nothing
 is asked and only public keys are listed.
+
+`--key-number` refers to a position in the current listing. Entries with
+public keys come first, followed by any unpaired private keys after login.
+Each group is sorted by `CKA_ID`, with ties in discovery order. Objects
+without an ID stay separate. Check a fresh listing with `--pin` before signing
+or deleting, especially after an upgrade or a change to the token contents.
 
 ```
 python main.py --list-wallets

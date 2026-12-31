@@ -29,7 +29,8 @@ def test_main_reports_the_same_version(monkeypatch, capsys):
 def test_version_has_a_single_source():
     """main.py не должен объявлять свою версию рядом с version.py."""
 
-    source = open(
+    with open(
         os.path.join(os.path.dirname(__file__), "..", "main.py"), encoding="utf-8"
-    ).read()
+    ) as handle:
+        source = handle.read()
     assert version.__version__ not in source

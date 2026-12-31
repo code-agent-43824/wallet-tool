@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from conftest import (
+from .conftest import (
     WT_PIN,
     cleanup_key,
     generate_key,
@@ -54,15 +54,14 @@ class TestPin:
             ["--list-keys", "--wallet-id", str(wallet["slot"]), "--pin", WRONG]
         )
         assert "0x000000A0" in out, f"ожидался CKR_PIN_INCORRECT, получено: {out}"
-        # Известный дефект: exit code 0 при ошибке входа. Фиксируется как xfail.
-        if rc == 0:
-            pytest.xfail("known issue: exit code 0 при C_Login 0xA0")
+        wrong_pin_rc = rc
 
         # Токен цел и принимает правильный PIN (счётчик попыток восстанавливается).
         rc, out = remote_tool(
             ["--list-keys", "--wallet-id", str(wallet["slot"]), "--pin", WT_PIN]
         )
         assert rc == 0, f"после неверного PIN правильный PIN не принят: {out}"
+        assert wrong_pin_rc != 0, "CLI сообщил об успехе при неверном PIN"
 
     def test_list_keys_without_pin_hides_private(self, tool_ready, wallet):
         """Без PIN выводятся только публичные данные, приватные не раскрываются."""
@@ -163,8 +162,8 @@ class TestSigning:
                 "--wallet-id", str(wallet["slot"]), "--pin", WT_PIN,
             ]
         )
-        # Ожидаем либо явную ошибку в выводе, либо ненулевой код;
-        # в любом случае токен остаётся работоспособным.
+        assert rc != 0 and "Ключ с таким номером не найден" in out
+        assert "Подпись (HEX)" not in out
         rc2, out2 = remote_tool(
             ["--list-keys", "--wallet-id", str(wallet["slot"]), "--pin", WT_PIN]
         )

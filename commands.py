@@ -505,19 +505,6 @@ def find_objects(pkcs11, session, obj_class):
     return handles
 
 
-def sort_key_pairs(pairs):
-    """Упорядочить пары ключей так, как их нумерует key-number.
-
-    По CKA_ID, а при совпадении — по порядку обнаружения. Нумерация начинается с
-    единицы. Список, удаление и подпись обязаны нумеровать одинаково, поэтому
-    правило записано здесь один раз.
-    """
-
-    return sorted(
-        enumerate(pairs), key=lambda item: ((item[1]['key_id'] or b''), item[0])
-    )
-
-
 def read_key_id(pkcs11, session, handle):
     """Прочитать CKA_ID объекта. None, если атрибута нет или он пуст."""
 
@@ -527,34 +514,30 @@ def read_key_id(pkcs11, session, handle):
     return attrs.get(CKA_ID) or None
 
 
-def collect_key_pairs(pkcs11, session):
-    """Собрать пары ключей и вернуть их в порядке key-number.
+def collect_key_pairs(pkcs11, session, *, include_private=True):
+    """Единая нумерация для списка, подписи и удаления.
 
-    Открытый и закрытый ключи объединяются в пару по совпадающему CKA_ID. Первый
-    элемент списка — ключ номер 1. Так нумеруют удаление и подпись.
+    Записи с открытым ключом идут первыми. Вход по PIN может дополнить их
+    закрытыми ключами или добавить записи в конец, не сдвигая видимые номера.
+    При одинаковых CKA_ID сохраняем порядок обнаружения внутри класса.
     """
-
     pairs = []
-
-    def add_handle(kind, handle):
-        key_id = read_key_id(pkcs11, session, handle)
-        # Объекты без CKA_ID (пустой или отсутствующий) невозможно сопоставить
-        # по идентификатору: склеивать их в пару нельзя, иначе два несвязанных
-        # ключа удалятся/используются как один. Каждому — отдельная запись.
-        if key_id:
-            for entry in pairs:
-                if entry['key_id'] == key_id and kind not in entry:
-                    entry[kind] = handle
-                    return
-        pairs.append({'key_id': key_id, kind: handle})
-
     for handle in find_objects(pkcs11, session, CKO_PUBLIC_KEY):
-        add_handle('public', handle)
+        key_id = read_key_id(pkcs11, session, handle)
+        pairs.append({'key_id': key_id, 'public': handle})
 
-    for handle in find_objects(pkcs11, session, CKO_PRIVATE_KEY):
-        add_handle('private', handle)
+    if include_private:
+        for handle in find_objects(pkcs11, session, CKO_PRIVATE_KEY):
+            key_id = read_key_id(pkcs11, session, handle)
+            # Без непустого CKA_ID связь двух объектов установить нельзя.
+            for pair in pairs:
+                if key_id and pair['key_id'] == key_id and 'private' not in pair:
+                    pair['private'] = handle
+                    break
+            else:
+                pairs.append({'key_id': key_id, 'private': handle})
 
-    return [pair for _, pair in sort_key_pairs(pairs)]
+    return sorted(pairs, key=lambda pair: ('public' not in pair, pair['key_id'] or b''))
 
 
 @pkcs11_command
@@ -813,131 +796,43 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
         if not logged_in:
             print('Закрытые ключи не отображаются без ввода PIN-кода')
 
-        objects = []
-
-        def collect_attributes(handle):
-            attr_map = safe_get_attributes(
-                pkcs11,
-                session,
-                handle,
-                [
-                    CKA_LABEL,
-                    CKA_ID,
-                    CKA_VALUE,
-                    CKA_KEY_TYPE,
-                    CKA_EC_PARAMS,
-                    CKA_EC_POINT,
-                    CKA_MODULUS,
-                    CKA_PUBLIC_EXPONENT,
-                    CKA_MODULUS_BITS,
-                ],
-            )
-            if attr_map is None:
+        def collect_attributes(pair, kind):
+            if kind not in pair:
                 return None
-
-            result = {}
-            if CKA_LABEL in attr_map and attr_map[CKA_LABEL] is not None:
-                result['CKA_LABEL'] = attr_map[CKA_LABEL]
-            if CKA_ID in attr_map and attr_map[CKA_ID] is not None:
-                result['CKA_ID'] = attr_map[CKA_ID]
-            if CKA_VALUE in attr_map and attr_map[CKA_VALUE] is not None:
-                result['CKA_VALUE'] = attr_map[CKA_VALUE]
-            if CKA_KEY_TYPE in attr_map and attr_map[CKA_KEY_TYPE] is not None:
-                result['CKA_KEY_TYPE'] = attr_map[CKA_KEY_TYPE]
-            if CKA_EC_PARAMS in attr_map and attr_map[CKA_EC_PARAMS] is not None:
-                result['CKA_EC_PARAMS'] = attr_map[CKA_EC_PARAMS]
-            if CKA_EC_POINT in attr_map and attr_map[CKA_EC_POINT] is not None:
-                result['CKA_EC_POINT'] = attr_map[CKA_EC_POINT]
-            if CKA_MODULUS in attr_map and attr_map[CKA_MODULUS] is not None:
-                result['CKA_MODULUS'] = attr_map[CKA_MODULUS]
-            if (
-                CKA_PUBLIC_EXPONENT in attr_map
-                and attr_map[CKA_PUBLIC_EXPONENT] is not None
-            ):
-                result['CKA_PUBLIC_EXPONENT'] = attr_map[CKA_PUBLIC_EXPONENT]
-            if (
-                CKA_MODULUS_BITS in attr_map
-                and attr_map[CKA_MODULUS_BITS] is not None
-            ):
-                result['CKA_MODULUS_BITS'] = attr_map[CKA_MODULUS_BITS]
-
-            return result
-
-        def add_object(kind, handle, attrs, key_id_override=None):
-            key_id = key_id_override
-            if key_id is None and attrs and 'CKA_ID' in attrs:
-                key_id = attrs['CKA_ID']
-            # Слияние в пару только по непустому CKA_ID: безымянные объекты
-            # несопоставимы и обязаны попадать в отдельные записи, иначе
-            # нумерация key-number разъезжается с --delete-key/--sign.
-            if key_id:
-                for entry in objects:
-                    if entry['key_id'] == key_id and kind not in entry:
-                        entry[kind] = (handle, attrs)
-                        return entry
-            entry = {'key_id': key_id, kind: (handle, attrs)}
-            objects.append(entry)
-            return entry
-
-        public_attrs_by_handle = {}
-        public_handles_by_id = {}
-
-        for handle in find_objects(pkcs11, session, CKO_PUBLIC_KEY):
-            attrs = collect_attributes(handle)
-            public_attrs_by_handle[handle] = attrs
-            if attrs and attrs.get('CKA_ID'):
-                public_handles_by_id.setdefault(attrs['CKA_ID'], []).append(handle)
-            add_object('public', handle, attrs)
-
-        def find_public_key_by_id(key_id):
-            if key_id is None:
+            names = {CKA_LABEL: 'CKA_LABEL', CKA_KEY_TYPE: 'CKA_KEY_TYPE'}
+            if kind == 'public':
+                names.update({
+                    CKA_VALUE: 'CKA_VALUE',
+                    CKA_EC_PARAMS: 'CKA_EC_PARAMS',
+                    CKA_EC_POINT: 'CKA_EC_POINT',
+                    CKA_MODULUS: 'CKA_MODULUS',
+                    CKA_PUBLIC_EXPONENT: 'CKA_PUBLIC_EXPONENT',
+                    CKA_MODULUS_BITS: 'CKA_MODULUS_BITS',
+                })
+            values = safe_get_attributes(pkcs11, session, pair[kind], names)
+            if values is None:
                 return None
-            handles = public_handles_by_id.get(key_id)
-            if not handles:
-                return None
-            return handles.pop(0)
+            attrs = {names[key]: value for key, value in values.items()}
+            if pair['key_id']:
+                attrs['CKA_ID'] = pair['key_id']
+            return attrs
 
-        if logged_in:
-            for handle in find_objects(pkcs11, session, CKO_PRIVATE_KEY):
-                attrs = collect_attributes(handle)
-                entry = add_object('private', handle, attrs)
-                key_id = entry['key_id']
-                if key_id is None and attrs and 'CKA_ID' in attrs:
-                    key_id = attrs['CKA_ID']
-                    entry['key_id'] = key_id
-
-                pub_handle = None
-                if attrs and attrs.get('CKA_ID'):
-                    pub_handle = find_public_key_by_id(attrs['CKA_ID'])
-                if pub_handle is not None:
-                    entry['public'] = (
-                        pub_handle,
-                        public_attrs_by_handle.get(pub_handle),
-                    )
-
+        pairs = collect_key_pairs(pkcs11, session, include_private=logged_in)
         print('Список ключей в кошельке:')
-        sorted_pairs = sort_key_pairs(objects)
-        for idx, pair in enumerate(sorted_pairs, start=1):
-            pair = pair[1]
-            key_type = None
-            public_entry = pair.get('public')
-            if (
-                public_entry
-                and public_entry[1] is not None
-                and 'CKA_KEY_TYPE' in public_entry[1]
-            ):
-                key_type = public_entry[1]['CKA_KEY_TYPE']
-            private_entry = pair.get('private')
-            if key_type is None and private_entry and private_entry[1] and 'CKA_KEY_TYPE' in private_entry[1]:
-                key_type = private_entry[1]['CKA_KEY_TYPE']
+        for idx, pair in enumerate(pairs, start=1):
+            public_attrs = collect_attributes(pair, 'public')
+            private_attrs = collect_attributes(pair, 'private')
+            key_type = (public_attrs or {}).get('CKA_KEY_TYPE')
+            if key_type is None and private_attrs:
+                key_type = private_attrs.get('CKA_KEY_TYPE')
             suffix = (
                 f" ({key_type_description.get(key_type)})"
                 if key_type in key_type_description
                 else ''
             )
             print(f'  Ключ \N{numero sign}{idx} (key-number={idx}){suffix}:')
-            if public_entry and public_entry[1] is not None:
-                _, attrs = public_entry
+            if public_attrs is not None:
+                attrs = public_attrs
                 print('    Открытый ключ')
 
                 names_to_print = ['CKA_LABEL', 'CKA_ID']
@@ -957,10 +852,9 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
                     if (
                         raw is None
                         and name == 'CKA_LABEL'
-                        and private_entry
-                        and private_entry[1]
+                        and private_attrs
                     ):
-                        raw = private_entry[1].get(name)
+                        raw = private_attrs.get(name)
                     if raw is not None:
                         if name in {'CKA_LABEL', 'CKA_ID'}:
                             print_attribute_text(name, raw)
@@ -968,19 +862,12 @@ def run_command_list_keys(pkcs11, wallet_id=0, pin=None):
             else:
                 print('  предупреждение: отсутствует открытый ключ')
             if 'private' in pair:
-                _, attrs = pair['private']
                 print('    Закрытый ключ')
-                if attrs is not None:
-                    # Значение закрытого ключа никогда не печатается: для
-                    # типов, отсутствующих в списке известных (включая
-                    # CKK_VENDOR_BIP32 и неопределённый тип), CKA_VALUE — это
-                    # секрет, и его вывод в консоль недопустим.
-                    private_names = ['CKA_LABEL', 'CKA_ID']
-                    for name in private_names:
-                        if name in attrs:
-                            if name in {'CKA_LABEL', 'CKA_ID'}:
-                                print_attribute_text(name, attrs[name])
-                            print_attribute_hex(name, attrs[name])
+                if private_attrs is not None:
+                    for name in ('CKA_LABEL', 'CKA_ID'):
+                        if name in private_attrs:
+                            print_attribute_text(name, private_attrs[name])
+                            print_attribute_hex(name, private_attrs[name])
                 else:
                     print('      не удалось прочитать атрибуты приватного ключа')
 
@@ -1538,134 +1425,92 @@ def run_command_generate_key_pair(
                 print(f'Ошибка генерации ключевой пары: 0x{rv:08X}')
                 return EXIT_ERROR
 
-            print('Ключевая пара успешно сгенерирована.')
             if get_mnemonic:
-
-                def lock_mnemonic():
-                    ck_false_local = ctypes.c_ubyte(0)
+                try:
+                    mnemonic = _read_mnemonic(pkcs11, session, priv_handle.value)
+                finally:
+                    # После создания ключа закрываем доступ даже при сбое чтения
+                    # или прерывании команды, до вывода фразы в терминал.
                     lock_attr = CK_ATTRIBUTE(
                         type=CKA_VENDOR_BIP39_MNEMONIC_IS_EXTRACTABLE,
-                        pValue=ctypes.cast(
-                            ctypes.pointer(ck_false_local), ctypes.c_void_p
-                        ),
+                        pValue=ctypes.cast(ctypes.pointer(false_val), ctypes.c_void_p),
                         ulValueLen=1,
                     )
-                    return pkcs11.C_SetAttributeValue(
-                        session,
-                        priv_handle.value,
-                        ctypes.byref(lock_attr),
-                        1,
+                    rv_lock = pkcs11.C_SetAttributeValue(
+                        session, priv_handle.value, ctypes.byref(lock_attr), 1
                     )
 
-                def fail_mnemonic(message):
-                    # Получить мнемонику не удалось, но ключ уже создан:
-                    # извлечение мнемоники обязаны заблокировать и в этом
-                    # случае, иначе ключ останется на токене с извлекаемой
-                    # фразой, а код возврата сообщит об успехе.
-                    print(message, file=sys.stderr)
-                    rv_lock = lock_mnemonic()
-                    if rv_lock != CKR_OK:
+                if mnemonic is None:
+                    print(
+                        'Ключевая пара создана, но фраза восстановления не получена. '
+                        'Не используйте этот ключ без резервной копии.',
+                        file=sys.stderr,
+                    )
+                    if rv_lock == CKR_OK:
+                        print('Извлечение мнемонической фразы заблокировано.', file=sys.stderr)
+                    else:
                         print(
                             'Заблокировать извлечение мнемонической фразы '
                             f'не удалось: 0x{rv_lock:08X}',
                             file=sys.stderr,
                         )
-                        return EXIT_ERROR
+                    return EXIT_ERROR
+
+                print("\n=============================================")
+                print('ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ И СОХРАНИТЕ ЕЁ.')
+                print('ПОТЕРЯВ ФРАЗУ ВЫ НЕВОССТАНОВИМО ПОТЕРЯЕТЕ ДОСТУП К КЛЮЧАМ.\n')
+                print(mnemonic)
+                print('=============================================\n')
+                if rv_lock != CKR_OK:
                     print(
-                        'Извлечение мнемонической фразы заблокировано.',
+                        'Ключевая пара создана, но заблокировать '
+                        'извлечение мнемонической фразы не удалось: '
+                        f'0x{rv_lock:08X}',
                         file=sys.stderr,
                     )
-                    return EXIT_OK
+                    return EXIT_ERROR
 
-                mnemonic_attr = CK_ATTRIBUTE(
-                    type=CKA_VENDOR_BIP39_MNEMONIC,
-                    pValue=None,
-                    ulValueLen=0,
-                )
-                rv_attr = pkcs11.C_GetAttributeValue(
-                    session,
-                    priv_handle.value,
-                    ctypes.byref(mnemonic_attr),
-                    1,
-                )
-                unavailable_len = ctypes.c_ulong(-1).value
-                if rv_attr != CKR_OK:
-                    return fail_mnemonic(
-                        f'Ошибка получения атрибута: 0x{rv_attr:08X}'
-                    )
-                elif mnemonic_attr.ulValueLen == unavailable_len:
-                    # CK_UNAVAILABLE_INFORMATION: токен пометил атрибут
-                    # мнемоники недоступным (например, sensitive). Буфер
-                    # запрашивать бессмысленно — иначе попробуем выделить
-                    # 2**64-1 байт и упадём с MemoryError.
-                    return fail_mnemonic(
-                        'Мнемоническая фраза недоступна на токене.'
-                    )
-                elif mnemonic_attr.ulValueLen == 0:
-                    return fail_mnemonic(
-                        'Мнемоническая фраза не возвращена токеном.'
-                    )
-                else:
-                    allocated_len = mnemonic_attr.ulValueLen
-                    mnemonic_buf = (ctypes.c_char * allocated_len)()
-                    mnemonic_attr.pValue = ctypes.cast(
-                        mnemonic_buf, ctypes.c_void_p
-                    )
-                    rv_attr = pkcs11.C_GetAttributeValue(
-                        session,
-                        priv_handle.value,
-                        ctypes.byref(mnemonic_attr),
-                        1,
-                    )
-                    if rv_attr != CKR_OK:
-                        # Буфер уже заполнен мнемоникой (частично или целиком):
-                        # затираем его, чтобы секрет не остался в памяти процесса.
-                        ctypes.memset(mnemonic_buf, 0, allocated_len)
-                        return fail_mnemonic(
-                            f'Ошибка получения атрибута: 0x{rv_attr:08X}'
-                        )
-                    elif (
-                        mnemonic_attr.ulValueLen == unavailable_len
-                        or mnemonic_attr.ulValueLen > allocated_len
-                    ):
-                        ctypes.memset(mnemonic_buf, 0, allocated_len)
-                        # Атрибут мог стать недоступным (или изменить длину)
-                        # уже на втором вызове: string_at с такой длиной упал
-                        # бы с MemoryError вместо диагностического сообщения.
-                        return fail_mnemonic(
-                            'Мнемоническая фраза недоступна на токене.'
-                        )
-                    else:
-                        mnemonic_bytes = ctypes.string_at(
-                            mnemonic_attr.pValue, mnemonic_attr.ulValueLen
-                        )
-                        mnemonic_text = mnemonic_bytes.decode(
-                            'utf-8', errors='replace'
-                        )
-                        print("\n=============================================")
-                        print(
-                            'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ И СОХРАНИТЕ ЕЁ.'
-                        )
-                        print(
-                            'ПОТЕРЯВ ФРАЗУ ВЫ НЕВОССТАНОВИМО ПОТЕРЯЕТЕ ДОСТУП К КЛЮЧАМ.\n'
-                        )
-                        print(mnemonic_text)
-                        print('=============================================\n')
-
-                        rv_lock = lock_mnemonic()
-                        ctypes.memset(
-                            mnemonic_attr.pValue, 0, mnemonic_attr.ulValueLen
-                        )
-                        if rv_lock != CKR_OK:
-                            print(
-                                'Ключевая пара создана, но заблокировать '
-                                'извлечение мнемонической фразы не удалось: '
-                                f'0x{rv_lock:08X}',
-                                file=sys.stderr,
-                            )
-                            return EXIT_ERROR
+            print('Ключевая пара успешно сгенерирована.')
 
     return EXIT_OK
+
+
+def _read_mnemonic(pkcs11, session, handle):
+    """Получить запрошенные 24 слова, всегда затирая весь выделенный буфер."""
+    attr = CK_ATTRIBUTE(type=CKA_VENDOR_BIP39_MNEMONIC, pValue=None, ulValueLen=0)
+    rv = pkcs11.C_GetAttributeValue(session, handle, ctypes.byref(attr), 1)
+    if rv != CKR_OK:
+        print(f'Ошибка получения атрибута: 0x{rv:08X}', file=sys.stderr)
+        return None
+    size = attr.ulValueLen
+    if size == ctypes.c_ulong(-1).value:
+        print('Мнемоническая фраза недоступна на токене.', file=sys.stderr)
+        return None
+    if not size:
+        print('Мнемоническая фраза не возвращена токеном.', file=sys.stderr)
+        return None
+
+    buf = (ctypes.c_char * size)()
+    try:
+        attr.pValue = ctypes.cast(buf, ctypes.c_void_p)
+        rv = pkcs11.C_GetAttributeValue(session, handle, ctypes.byref(attr), 1)
+        if rv != CKR_OK:
+            print(f'Ошибка получения атрибута: 0x{rv:08X}', file=sys.stderr)
+            return None
+        if not 0 < attr.ulValueLen <= size:
+            print('Мнемоническая фраза недоступна на токене.', file=sys.stderr)
+            return None
+        try:
+            text = buf[:attr.ulValueLen].rstrip(b'\x00').decode('utf-8')
+        except UnicodeDecodeError:
+            print('Некорректная кодировка мнемонической фразы.', file=sys.stderr)
+            return None
+        if '\x00' in text or len(text.split()) != 24:
+            print('Ожидалась мнемоническая фраза из 24 слов.', file=sys.stderr)
+            return None
+        return text
+    finally:
+        ctypes.memset(buf, 0, size)
 
 
 @pkcs11_command

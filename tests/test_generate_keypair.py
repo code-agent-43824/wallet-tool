@@ -1,6 +1,8 @@
 import ctypes
 import os
 import sys
+
+import pytest
 from types import SimpleNamespace
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
@@ -283,14 +285,7 @@ def test_generate_gost_params(monkeypatch):
 
 def _override_mnemonic_size(pkcs11_mock, captured, size):
     """Подменяет ответ токена на запрос размера мнемоники."""
-    finalize_calls = []
-    orig_finalize = pkcs11_mock.C_Finalize
-
-    def counting_finalize(arg):
-        finalize_calls.append(1)
-        return orig_finalize(arg)
-
-    pkcs11_mock.C_Finalize = counting_finalize
+    finalize_calls = _counting_finalize(pkcs11_mock)
 
     def get_attribute_value(session, obj, attrs_ptr, count):
         arr_type = structs.CK_ATTRIBUTE * count
@@ -323,8 +318,7 @@ def test_generate_mnemonic_unavailable_length(monkeypatch, capsys):
     )
 
     captured_out = capsys.readouterr()
-    # Ключ сгенерирован — операция успешна, но мнемоника недоступна.
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert 'Мнемоническая фраза недоступна на токене.' in captured_out.err
     assert captured['mnemonic_size_requests'] == [unavailable]
     # Второй вызов C_GetAttributeValue (за значением) не выполнялся.
@@ -339,7 +333,7 @@ def test_generate_mnemonic_unavailable_length(monkeypatch, capsys):
 
 
 def test_generate_mnemonic_zero_length_still_clean(monkeypatch, capsys):
-    """Нулевая длина мнемоники — прежнее поведение без краха и с cleanup."""
+    """Нулевая длина мнемоники — отказ с закрытием сессии."""
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
@@ -355,7 +349,7 @@ def test_generate_mnemonic_zero_length_still_clean(monkeypatch, capsys):
     )
 
     captured_out = capsys.readouterr()
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert 'Мнемоническая фраза не возвращена токеном.' in captured_out.err
     assert captured['mnemonic_value_requests'] == 0
     assert captured['logout_called'] == 1
@@ -385,34 +379,22 @@ def _override_mnemonic_lock(pkcs11_mock, captured, results):
     return lock_values
 
 
-def _capture_mnemonic_buffer(pkcs11_mock, captured):
-    """Запоминает указатель и длину буфера мнемоники для проверки затирания."""
-
-    def get_attribute_value(session, obj, attrs_ptr, count):
-        arr_type = structs.CK_ATTRIBUTE * count
-        attrs = ctypes.cast(attrs_ptr, ctypes.POINTER(arr_type)).contents
-        for attr in attrs:
-            if attr.type == structs.CKA_VENDOR_BIP39_MNEMONIC:
-                if not attr.pValue:
-                    attr.ulValueLen = len(captured['sample_mnemonic'])
-                    captured['mnemonic_size_requests'].append(attr.ulValueLen)
-                else:
-                    captured['mnemonic_buf_ptr'] = attr.pValue
-                    captured['mnemonic_buf_len'] = attr.ulValueLen
-                    ctypes.memmove(attr.pValue, captured['sample_mnemonic'], attr.ulValueLen)
-                    captured['mnemonic_value_requests'] += 1
-        return 0
-
-    pkcs11_mock.C_GetAttributeValue = get_attribute_value
-
-
 def test_generate_mnemonic_lock_failure_returns_error(monkeypatch, capsys):
     """Не удалось запретить извлечение мнемоники — EXIT_ERROR, а не успех."""
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
     _override_mnemonic_lock(pkcs11_mock, captured, [0x00000006])  # CKR_FUNCTION_FAILED
-    _capture_mnemonic_buffer(pkcs11_mock, captured)
+    # Удерживаем сам буфер живым до проверки, а не только адрес памяти.
+    real_memset = ctypes.memset
+    buffers = []
+
+    def record_zeroing(buf, value, size):
+        if ctypes.string_at(buf, size) == captured['sample_mnemonic']:
+            buffers.append(buf)
+        return real_memset(buf, value, size)
+
+    monkeypatch.setattr(ctypes, 'memset', record_zeroing)
 
     rc = commands.generate_key_pair(
         wallet_id=1,
@@ -431,8 +413,8 @@ def test_generate_mnemonic_lock_failure_returns_error(monkeypatch, capsys):
     assert captured['mnemonic_locked_value'] == [0]
     # Ресурсы: сессия закрыта, буфер мнемоники затёрт.
     assert captured['logout_called'] == 1
-    buf = bytes(ctypes.string_at(captured['mnemonic_buf_ptr'], captured['mnemonic_buf_len']))
-    assert buf == b'\x00' * captured['mnemonic_buf_len']
+    assert len(buffers) == 1
+    assert bytes(buffers[0]) == bytes(len(captured['sample_mnemonic']))
 
 
 def test_generate_mnemonic_lock_failure_then_success(monkeypatch, capsys):
@@ -560,9 +542,7 @@ def test_generate_mnemonic_second_call_unavailable_length(monkeypatch, capsys):
     )
 
     captured_out = capsys.readouterr()
-    # Ключ сгенерирован — операция успешна, но мнемоника не прочитана
-    # (консистентно с поведением при unavailable на первом вызове).
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert 'Мнемоническая фраза недоступна на токене.' in captured_out.err
     assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' not in captured_out.out
     assert captured['mnemonic_value_requests'] == 1
@@ -599,7 +579,7 @@ def test_generate_mnemonic_oversized_length_then_recovery(monkeypatch, capsys):
     )
 
     out1 = capsys.readouterr()
-    assert rc1 == commands.EXIT_OK
+    assert rc1 == commands.EXIT_ERROR
     assert 'Мнемоническая фраза недоступна на токене.' in out1.err
     assert 'ЗАПИШИТЕ МНЕМОНИЧЕСКУЮ ФРАЗУ' not in out1.out
     assert captured['logout_called'] == 1
@@ -624,3 +604,30 @@ def test_generate_mnemonic_oversized_length_then_recovery(monkeypatch, capsys):
     assert captured2['sample_mnemonic'].decode('utf-8') in out2.out
     assert captured2['mnemonic_locked_value'] == 0
     assert captured2['logout_called'] == 1
+
+
+@pytest.mark.parametrize("size", [0, 3])
+def test_mnemonic_empty_or_incomplete_second_read(monkeypatch, capsys, size):
+    captured = {}
+    setup(monkeypatch, captured)
+    mock = pkcs11.load_pkcs11_lib()
+    original = mock.C_GetAttributeValue
+
+    def short_read(session, obj, ptr, count):
+        rv = original(session, obj, ptr, count)
+        if ptr._obj.pValue:
+            ptr._obj.ulValueLen = size
+        return rv
+
+    mock.C_GetAttributeValue = short_read
+    rc = commands.generate_key_pair(
+        wallet_id=1, pin='1111', algorithm='secp256',
+        cka_id='12', cka_label='secp', get_mnemonic=True,
+    )
+    out = capsys.readouterr()
+    assert rc == commands.EXIT_ERROR
+    assert 'Ключевая пара создана, но фраза восстановления не получена' in out.err
+    assert 'успешно' not in out.out
+    assert 'ЗАПИШИТЕ' not in out.out
+    assert captured['mnemonic_locked_value'] == 0
+    assert captured['logout_called'] == 1

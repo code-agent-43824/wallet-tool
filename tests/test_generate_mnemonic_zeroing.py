@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 import commands
 import pkcs11
 import pkcs11_structs as structs
-from test_generate_keypair import setup
+from test_generate_keypair import _counting_finalize, setup
 
 CKR_DEVICE_ERROR = 0x00000030
 
@@ -83,24 +83,12 @@ def _grow_length_on_value_request(pkcs11_mock, captured):
     pkcs11_mock.C_GetAttributeValue = get_attribute_value
 
 
-def _finalize_counter(pkcs11_mock):
-    finalize_calls = []
-    orig_finalize = pkcs11_mock.C_Finalize
-
-    def counting_finalize(arg):
-        finalize_calls.append(1)
-        return orig_finalize(arg)
-
-    pkcs11_mock.C_Finalize = counting_finalize
-    return finalize_calls
-
-
 def test_mnemonic_zeroed_on_second_call_error(monkeypatch, capsys):
     """Ошибка второго C_GetAttributeValue — мнемоника затёрта в памяти."""
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _fail_on_value_request(pkcs11_mock, captured, CKR_DEVICE_ERROR)
     recorded = []
     _spy_memset(monkeypatch, recorded)
@@ -115,7 +103,7 @@ def test_mnemonic_zeroed_on_second_call_error(monkeypatch, capsys):
     )
 
     captured_out = capsys.readouterr()
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert 'Ошибка получения атрибута' in captured_out.err
     assert captured['mnemonic_value_requests'] == 1
     # Мнемоника была затёрта: memset получил именно её содержимое.
@@ -136,7 +124,7 @@ def test_mnemonic_zeroed_on_length_change(monkeypatch, capsys):
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _grow_length_on_value_request(pkcs11_mock, captured)
     recorded = []
     _spy_memset(monkeypatch, recorded)
@@ -151,7 +139,7 @@ def test_mnemonic_zeroed_on_length_change(monkeypatch, capsys):
     )
 
     captured_out = capsys.readouterr()
-    assert rc == commands.EXIT_OK
+    assert rc == commands.EXIT_ERROR
     assert 'Мнемоническая фраза недоступна на токене.' in captured_out.err
     assert captured['mnemonic_value_requests'] == 1
     zeroing = [r for r in recorded if r[0] == captured['sample_mnemonic']]
@@ -172,7 +160,7 @@ def test_mnemonic_zeroed_then_success_in_sequence(monkeypatch, capsys):
     captured = {}
     setup(monkeypatch, captured)
     pkcs11_mock = pkcs11.load_pkcs11_lib()
-    finalize_calls = _finalize_counter(pkcs11_mock)
+    finalize_calls = _counting_finalize(pkcs11_mock)
     _fail_on_value_request(pkcs11_mock, captured, CKR_DEVICE_ERROR)
     recorded = []
     _spy_memset(monkeypatch, recorded)
@@ -181,7 +169,7 @@ def test_mnemonic_zeroed_then_success_in_sequence(monkeypatch, capsys):
         wallet_id=1, pin='1111', algorithm='secp256',
         cka_id='e1', cka_label='fail', get_mnemonic=True,
     )
-    assert rc1 == commands.EXIT_OK
+    assert rc1 == commands.EXIT_ERROR
     failed_zeroing = [r for r in recorded if r[0] == captured['sample_mnemonic']]
     assert failed_zeroing, 'после сбоя мнемоника не затёрта'
 
@@ -190,9 +178,6 @@ def test_mnemonic_zeroed_then_success_in_sequence(monkeypatch, capsys):
     fresh = make_pkcs11_mock(captured)
     pkcs11_mock.C_GetAttributeValue = fresh.C_GetAttributeValue
     pkcs11_mock.C_SetAttributeValue = fresh.C_SetAttributeValue
-    # make_pkcs11_mock сбрасывает captured['logout_called'] и подменяет
-    # C_Finalize — заново оборачиваем finalize и учитываем это в ожиданиях.
-    _finalize_counter(pkcs11_mock)
     finalize_before_second = len(finalize_calls)
 
     rc2 = commands.generate_key_pair(
