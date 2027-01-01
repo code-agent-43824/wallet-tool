@@ -92,7 +92,7 @@ def test_list_keys_find_objects_init_error_cleans_up(monkeypatch, capsys):
 
     rc = run_list_keys(monkeypatch, mock, pin="0000")
 
-    out = capsys.readouterr().out
+    out = capsys.readouterr().err
     assert "C_FindObjectsInit вернула ошибку" in out
     assert rc == commands.EXIT_OK
     assert mock.calls.count("C_Logout") == 1

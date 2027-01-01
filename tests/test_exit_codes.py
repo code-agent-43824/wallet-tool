@@ -62,14 +62,14 @@ def test_library_info_reports_failed_initialize(monkeypatch, capsys):
     pkcs11_mock = make_library_mock(monkeypatch, initialize_rv=5)
 
     assert commands.run_command_library_info(pkcs11_mock) == commands.EXIT_ERROR
-    assert 'C_Initialize' in capsys.readouterr().out
+    assert 'C_Initialize' in capsys.readouterr().err
 
 
 def test_library_info_reports_failed_get_info(monkeypatch, capsys):
     pkcs11_mock = make_library_mock(monkeypatch, get_info_rv=3)
 
     assert commands.run_command_library_info(pkcs11_mock) == commands.EXIT_ERROR
-    assert 'C_GetInfo' in capsys.readouterr().out
+    assert 'C_GetInfo' in capsys.readouterr().err
 
 
 def test_list_keys_reports_missing_wallet(monkeypatch, capsys):

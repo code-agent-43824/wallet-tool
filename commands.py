@@ -370,7 +370,7 @@ def pkcs11_library(pkcs11):
 
     rv = pkcs11.C_Initialize(None)
     if rv != CKR_OK:
-        print(f'C_Initialize вернула ошибку: 0x{rv:08X}')
+        print(f'C_Initialize вернула ошибку: 0x{rv:08X}', file=sys.stderr)
         yield False
         return
 
@@ -402,7 +402,7 @@ def wallet_session(pkcs11, wallet_id, pin=None):
     try:
         rv = pkcs11.C_Initialize(None)
         if rv != CKR_OK:
-            print(f'C_Initialize вернула ошибку: 0x{rv:08X}')
+            print(f'C_Initialize вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             yield None
             return
         initialized = True
@@ -419,7 +419,7 @@ def wallet_session(pkcs11, wallet_id, pin=None):
             yield None
             return
         if rv != CKR_OK:
-            print(f'C_OpenSession вернула ошибку: 0x{rv:08X}')
+            print(f'C_OpenSession вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             yield None
             return
         session_opened = True
@@ -428,7 +428,7 @@ def wallet_session(pkcs11, wallet_id, pin=None):
             pin_bytes = pin.encode('utf-8')
             rv = pkcs11.C_Login(session, CKU_USER, pin_bytes, len(pin_bytes))
             if rv != CKR_OK:
-                print(f'C_Login вернула ошибку: 0x{rv:08X}')
+                print(f'C_Login вернула ошибку: 0x{rv:08X}', file=sys.stderr)
                 yield None
                 return
             logged_in = True
@@ -455,7 +455,7 @@ def logged_in_user(pkcs11, session, pin):
     pin_bytes = pin.encode('utf-8')
     rv = pkcs11.C_Login(session, CKU_USER, pin_bytes, len(pin_bytes))
     if rv != CKR_OK:
-        print(f'C_Login вернула ошибку: 0x{rv:08X}')
+        print(f'C_Login вернула ошибку: 0x{rv:08X}', file=sys.stderr)
         yield False
         return
 
@@ -484,7 +484,7 @@ def find_objects(pkcs11, session, obj_class):
 
     rv = pkcs11.C_FindObjectsInit(session, template, 1)
     if rv != CKR_OK:
-        print(f'C_FindObjectsInit вернула ошибку: 0x{rv:08X}')
+        print(f'C_FindObjectsInit вернула ошибку: 0x{rv:08X}', file=sys.stderr)
         return handles
 
     obj = ctypes.c_ulong()
@@ -492,7 +492,7 @@ def find_objects(pkcs11, session, obj_class):
     while True:
         rv = pkcs11.C_FindObjects(session, ctypes.byref(obj), 1, ctypes.byref(count))
         if rv != CKR_OK:
-            print(f'C_FindObjects вернула ошибку: 0x{rv:08X}')
+            print(f'C_FindObjects вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             break
         if count.value == 0:
             break
@@ -500,7 +500,7 @@ def find_objects(pkcs11, session, obj_class):
 
     rv = pkcs11.C_FindObjectsFinal(session)
     if rv != CKR_OK:
-        print(f'C_FindObjectsFinal вернула ошибку: 0x{rv:08X}')
+        print(f'C_FindObjectsFinal вернула ошибку: 0x{rv:08X}', file=sys.stderr)
 
     return handles
 
@@ -562,7 +562,7 @@ def run_command_show_wallet_info(pkcs11, wallet_id=0):
                 print('Нет подключенного кошелька, подключите кошелек')
                 had_error = True
             elif rv != CKR_OK:
-                print(f'C_GetTokenInfo вернула ошибку: 0x{rv:08X}')
+                print(f'C_GetTokenInfo вернула ошибку: 0x{rv:08X}', file=sys.stderr)
                 had_error = True
 
         extended_info = None
@@ -583,7 +583,8 @@ def run_command_show_wallet_info(pkcs11, wallet_id=0):
                     had_error = True
                 elif rv != CKR_OK:
                     print(
-                        f'C_EX_GetTokenInfoExtended вернула ошибку: 0x{rv:08X}'
+                        f'C_EX_GetTokenInfoExtended вернула ошибку: 0x{rv:08X}',
+                        file=sys.stderr,
                     )
                     had_error = True
 
@@ -681,7 +682,7 @@ def run_command_library_info(pkcs11):
         info = CK_INFO()
         rv = pkcs11.C_GetInfo(ctypes.byref(info))
         if rv != CKR_OK:
-            print(f'C_GetInfo вернула ошибку: 0x{rv:08X}')
+            print(f'C_GetInfo вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         version = f'{info.cryptokiVersion.major}.{info.cryptokiVersion.minor}'
@@ -713,13 +714,13 @@ def run_command_list_slots(pkcs11):
         count = ctypes.c_ulong()
         rv = pkcs11.C_GetSlotList(False, None, ctypes.byref(count))
         if rv != CKR_OK:
-            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}')
+            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         slots = (ctypes.c_ulong * count.value)()
         rv = pkcs11.C_GetSlotList(False, slots, ctypes.byref(count))
         if rv != CKR_OK:
-            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}')
+            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         print('Список доступных слотов:')
@@ -745,7 +746,7 @@ def run_command_list_wallets(pkcs11):
         count = ctypes.c_ulong()
         rv = pkcs11.C_GetSlotList(True, None, ctypes.byref(count))
         if rv != CKR_OK:
-            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}')
+            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
         if count.value == 0:
             print('Нет подключенного кошелька, подключите кошелек')
@@ -754,7 +755,7 @@ def run_command_list_wallets(pkcs11):
         slots = (ctypes.c_ulong * count.value)()
         rv = pkcs11.C_GetSlotList(True, slots, ctypes.byref(count))
         if rv != CKR_OK:
-            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}')
+            print(f'C_GetSlotList вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         print('Список доступных кошельков:')
@@ -910,7 +911,7 @@ def run_command_change_pin(pkcs11, wallet_id=0, old_pin=None, new_pin=None):
                 len(new_pin_bytes),
             )
             if rv != CKR_OK:
-                print(f'C_SetPIN вернула ошибку: 0x{rv:08X}')
+                print(f'C_SetPIN вернула ошибку: 0x{rv:08X}', file=sys.stderr)
                 return EXIT_ERROR
 
             print('PIN-код успешно изменён.')
@@ -1102,7 +1103,7 @@ def run_command_import_keys(
                 )
 
                 if rv != CKR_OK:
-                    print(f'Ошибка создания объекта: 0x{rv:08X}')
+                    print(f'Ошибка создания объекта: 0x{rv:08X}', file=sys.stderr)
                     return EXIT_ERROR
 
                 print('Мастер-ключ успешно импортирован.')
@@ -1426,7 +1427,7 @@ def run_command_generate_key_pair(
             )
 
             if rv != CKR_OK:
-                print(f'Ошибка генерации ключевой пары: 0x{rv:08X}')
+                print(f'Ошибка генерации ключевой пары: 0x{rv:08X}', file=sys.stderr)
                 return EXIT_ERROR
 
             if get_mnemonic:
@@ -1573,7 +1574,7 @@ def run_command_delete_key_pair(
                 handles_to_delete = []
                 rv_local = pkcs11.C_FindObjectsInit(session, None, 0)
                 if rv_local != CKR_OK:
-                    print(f'C_FindObjectsInit вернула ошибку: 0x{rv_local:08X}')
+                    print(f'C_FindObjectsInit вернула ошибку: 0x{rv_local:08X}', file=sys.stderr)
                 else:
                     try:
                         obj = ctypes.c_ulong()
@@ -1584,7 +1585,8 @@ def run_command_delete_key_pair(
                             )
                             if rv_local != CKR_OK:
                                 print(
-                                    f'C_FindObjects вернула ошибку: 0x{rv_local:08X}'
+                                    f'C_FindObjects вернула ошибку: 0x{rv_local:08X}',
+                                    file=sys.stderr,
                                 )
                                 break
                             if count.value == 0:
@@ -1594,7 +1596,8 @@ def run_command_delete_key_pair(
                         rv_final = pkcs11.C_FindObjectsFinal(session)
                         if rv_final != CKR_OK:
                             print(
-                                f'C_FindObjectsFinal вернула ошибку: 0x{rv_final:08X}'
+                                f'C_FindObjectsFinal вернула ошибку: 0x{rv_final:08X}',
+                                file=sys.stderr,
                             )
 
                 for handle_value in handles_to_delete:
@@ -1774,7 +1777,7 @@ def run_command_sign(
             ctypes.c_ulong(private_handle),
         )
         if rv != CKR_OK:
-            print(f'C_SignInit вернула ошибку: 0x{rv:08X}')
+            print(f'C_SignInit вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         data_len = len(data_to_sign)
@@ -1790,7 +1793,7 @@ def run_command_sign(
             ctypes.byref(signature_len),
         )
         if rv != CKR_OK:
-            print(f'C_Sign вернула ошибку: 0x{rv:08X}')
+            print(f'C_Sign вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         signature_buffer = (ctypes.c_ubyte * signature_len.value)()
@@ -1802,7 +1805,7 @@ def run_command_sign(
             ctypes.byref(signature_len),
         )
         if rv != CKR_OK:
-            print(f'C_Sign вернула ошибку: 0x{rv:08X}')
+            print(f'C_Sign вернула ошибку: 0x{rv:08X}', file=sys.stderr)
             return EXIT_ERROR
 
         digest_hex = digest_bytes.hex().upper()
